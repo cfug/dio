@@ -5,7 +5,11 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
-*None.*
+- Fix `IOHttpClientAdapter` leaking a pooled connection when `connectTimeout`
+  fires while the request is still waiting for a connection. With
+  `HttpClient.maxConnectionsPerHost` set, the leaked connections could occupy
+  every slot of a host, making all later requests to it fail with
+  `connectionTimeout` until the client was recreated.
 
 ## 5.11.1
 
