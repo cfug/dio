@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data' show Uint8List;
 
 import 'package:dio/dio.dart';
@@ -6,6 +7,7 @@ import 'package:dio_test/util.dart';
 import 'package:mockito/mockito.dart';
 import 'package:test/test.dart';
 
+import 'mock/adapters.dart';
 import 'mock/http_mock.mocks.dart';
 
 void main() {
@@ -111,6 +113,99 @@ void main() {
       );
       expect(walkThroughHandlers, isFalse);
     });
+
+    test('cancelling during request encoding prevents dispatch', () async {
+      final client = MockHttpClient();
+      final token = CancelToken();
+      final encodingStarted = Completer<void>();
+      final encoded = Completer<List<int>>();
+      final dio = Dio()
+        ..httpClientAdapter = IOHttpClientAdapter(
+          createHttpClient: () => client,
+        );
+      addTearDown(() => dio.close(force: true));
+
+      final cancelled = expectLater(
+        dio.post<void>(
+          'https://example.com',
+          data: 'payload',
+          cancelToken: token,
+          options: Options(
+            requestEncoder: (_, __) {
+              encodingStarted.complete();
+              return encoded.future;
+            },
+          ),
+        ),
+        throwsDioException(DioExceptionType.cancel),
+      );
+
+      await encodingStarted.future;
+      token.cancel();
+      await cancelled;
+      encoded.complete([1]);
+      // Let dispatch resume after the encoder completes.
+      await Future<void>.delayed(Duration.zero);
+
+      verifyNever(client.openUrl(any, any));
+    });
+
+    for (final decoderFails in [false, true]) {
+      test(
+        'cancellation wins over a late decoder ${decoderFails ? 'error' : 'result'}',
+        () async {
+          final token = CancelToken();
+          final decodingStarted = Completer<void>();
+          final decoded = Completer<String>();
+          final errors = <DioException>[];
+          final responses = <Response<dynamic>>[];
+          final dio = Dio()
+            ..options.baseUrl = MockAdapter.mockBase
+            ..httpClientAdapter = MockAdapter()
+            ..interceptors.add(
+              InterceptorsWrapper(
+                onResponse: (response, handler) {
+                  responses.add(response);
+                  handler.next(response);
+                },
+                onError: (error, handler) {
+                  errors.add(error);
+                  handler.next(error);
+                },
+              ),
+            );
+          addTearDown(() => dio.close(force: true));
+
+          final cancelled = expectLater(
+            dio.get<String>(
+              '/test',
+              cancelToken: token,
+              options: Options(
+                responseDecoder: (_, __, ___) {
+                  decodingStarted.complete();
+                  return decoded.future;
+                },
+              ),
+            ),
+            throwsDioException(DioExceptionType.cancel),
+          );
+
+          await decodingStarted.future;
+          token.cancel('cancel during decoding');
+          await cancelled;
+          if (decoderFails) {
+            decoded.completeError(StateError('late decoder error'));
+          } else {
+            decoded.complete('decoded');
+          }
+          // Let dispatch finish processing the late decoder outcome.
+          await Future<void>.delayed(Duration.zero);
+
+          expect(errors, [same(token.cancelError)]);
+          expect(responses, isEmpty);
+        },
+      );
+    }
   });
 
   test(

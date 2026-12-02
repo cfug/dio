@@ -5,7 +5,10 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
-- Fix duplicate interceptor handler completions: the dispatch stage no longer double-completes a handler racing a cancellation, and the resulting `StateError` (if any) now identifies the offending request.
+- Include the request method and path in duplicate interceptor completion
+  errors.
+- Race cancellation and dispatch through a single result, and skip the adapter
+  if cancellation occurs before request encoding finishes.
 
 ## 5.11.1
 

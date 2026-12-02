@@ -437,8 +437,9 @@ abstract class DioMixin implements Dio {
           return listenCancelForAsyncTask(
             requestOptions.cancelToken,
             Future(() async {
-              final handler = RequestInterceptorHandler(requestOptions);
-              final result = cb(state.data as RequestOptions, handler);
+              final options = state.data as RequestOptions;
+              final handler = RequestInterceptorHandler._(options);
+              final result = cb(options, handler);
               _observeInterceptorCallback(
                 result,
                 handler,
@@ -467,8 +468,11 @@ abstract class DioMixin implements Dio {
           return listenCancelForAsyncTask(
             requestOptions.cancelToken,
             Future(() async {
-              final handler = ResponseInterceptorHandler(requestOptions);
-              final result = cb(state.data as Response, handler);
+              final response = state.data as Response;
+              final handler = ResponseInterceptorHandler._(
+                response.requestOptions,
+              );
+              final result = cb(response, handler);
               _observeInterceptorCallback(
                 result,
                 handler,
@@ -495,8 +499,9 @@ abstract class DioMixin implements Dio {
             ? error
             : InterceptorState(assureDioException(error, requestOptions));
         Future<InterceptorState> handleError() async {
-          final handler = ErrorInterceptorHandler(requestOptions);
-          final result = cb(state.data, handler);
+          final error = state.data as DioException;
+          final handler = ErrorInterceptorHandler._(error.requestOptions);
+          final result = cb(error, handler);
           _observeInterceptorCallback(
             result,
             handler,
@@ -543,27 +548,35 @@ abstract class DioMixin implements Dio {
       future = future.then(requestInterceptorWrapper(fun));
     }
 
-    // Add dispatching callback into the request flow.
-    future = future.then(
-      requestInterceptorWrapper((
-        RequestOptions reqOpt,
-        RequestInterceptorHandler handler,
-      ) async {
-        requestOptions = reqOpt;
-        try {
-          final value = await _dispatchRequest<T>(reqOpt);
-          // A racing cancellation may have already completed this handler.
-          if (!handler.isCompleted) {
-            handler.resolve(value, true);
+    // Dispatch and cancellation compete for a single result in the flow.
+    future = future.then((dynamic incomingState) {
+      final state = incomingState as InterceptorState;
+      if (state.type != InterceptorResultType.next) {
+        return state;
+      }
+      final options = state.data as RequestOptions;
+      return listenCancelForAsyncTask(
+        options.cancelToken,
+        Future(() async {
+          requestOptions = options;
+          try {
+            final response = await _dispatchRequest<T>(options);
+            return InterceptorState(
+              response,
+              InterceptorResultType.resolveCallFollowing,
+            );
+          } on DioException catch (error) {
+            Error.throwWithStackTrace(
+              InterceptorState(
+                error,
+                InterceptorResultType.rejectCallFollowing,
+              ),
+              error.stackTrace,
+            );
           }
-        } on DioException catch (e) {
-          if (!handler.isCompleted) {
-            handler.reject(e, true);
-          }
-        }
-        return null;
-      }),
-    );
+        }),
+      );
+    });
 
     // Add response interceptors into the request flow
     for (final interceptor in interceptors) {
@@ -607,7 +620,9 @@ abstract class DioMixin implements Dio {
   Future<Response<dynamic>> _dispatchRequest<T>(RequestOptions reqOpt) async {
     final cancelToken = reqOpt.cancelToken;
     try {
+      checkCancelled(cancelToken);
       final stream = await _transformData(reqOpt);
+      checkCancelled(cancelToken);
       final operation = CancelableOperation.fromFuture(
         httpClientAdapter.fetch(
           reqOpt,
