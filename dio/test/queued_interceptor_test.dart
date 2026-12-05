@@ -223,15 +223,19 @@ void main() {
 
     final tokenA = CancelToken();
     final aOnRequestStarted = Completer<void>();
+    final aRelease = Completer<void>();
 
     dio.interceptors.add(
       QueuedInterceptorsWrapper(
         onRequest: (options, handler) async {
-          // Simulate a slow async step (e.g. refreshing auth) that has NOT yet
+          // Simulate an async step (e.g. refreshing auth) that has NOT yet
           // called handler.next when the request is cancelled.
           if (options.path.contains('reqA')) {
             aOnRequestStarted.complete();
-            await Future.delayed(const Duration(seconds: 5));
+            await aRelease.future;
+            // Return without completing the handler: cancellation already
+            // completed the request future, and the queue must still move on.
+            return;
           }
           handler.next(options);
         },
@@ -262,8 +266,10 @@ void main() {
     // same QueuedInterceptor.
     final futureB = dio.get('https://example.com/test?reqB');
 
-    // Cancel A while it is the active queued task.
+    // Cancel A while it is the active queued task, then let its callback
+    // return without completing the handler.
     tokenA.cancel('cancel A');
+    aRelease.complete();
 
     // B must complete promptly; if the queue stalled this times out.
     final response = await futureB.timeout(
@@ -286,13 +292,17 @@ void main() {
 
     final tokenA = CancelToken();
     final aOnResponseStarted = Completer<void>();
+    final aRelease = Completer<void>();
 
     dio.interceptors.add(
       QueuedInterceptorsWrapper(
         onResponse: (response, handler) async {
           if (response.requestOptions.path.contains('reqA')) {
             aOnResponseStarted.complete();
-            await Future.delayed(const Duration(seconds: 5));
+            await aRelease.future;
+            // Return without completing the handler; see the request-queue
+            // test above.
+            return;
           }
           handler.next(response);
         },
@@ -317,6 +327,7 @@ void main() {
 
     final futureB = dio.get('https://example.com/test?reqB');
     tokenA.cancel('cancel A');
+    aRelease.complete();
 
     final response = await futureB.timeout(
       const Duration(seconds: 2),
@@ -328,6 +339,70 @@ void main() {
     expect(response.statusCode, 200);
 
     await aRejected;
+  });
+
+  test(
+      'QueuedInterceptor does not start the next callback before the '
+      'cancelled active callback completes', () async {
+    final dio = Dio();
+    dio.httpClientAdapter = _UnauthorizedMockAdapter();
+
+    final tokenA = CancelToken();
+    final aOnErrorStarted = Completer<void>();
+    final releaseA = Completer<void>();
+    var aCallbackFinished = false;
+    var bCallbackStarted = false;
+
+    dio.interceptors.add(
+      QueuedInterceptorsWrapper(
+        onError: (error, handler) async {
+          if (error.requestOptions.path.contains('/a')) {
+            aOnErrorStarted.complete();
+            // Simulate a token refresh that is still in flight when the
+            // request is cancelled.
+            await releaseA.future;
+            aCallbackFinished = true;
+          } else if (error.requestOptions.path.contains('/b')) {
+            bCallbackStarted = true;
+          }
+          handler.next(error);
+        },
+      ),
+    );
+
+    final futureA = dio.get('https://example.com/a', cancelToken: tokenA);
+    final aRejected = expectLater(
+      futureA,
+      throwsA(
+        isA<DioException>()
+            .having((e) => e.type, 'type', DioExceptionType.cancel),
+      ),
+    );
+
+    await aOnErrorStarted.future;
+
+    final futureB = dio.get('https://example.com/b');
+    final bRejected = expectLater(futureB, throwsA(isA<DioException>()));
+
+    // Let B reach the queued error interceptor behind A.
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    // Cancel A while its onError callback is still awaiting the refresh.
+    tokenA.cancel('cancel A');
+
+    // Give an incorrectly released queue time to start B's callback.
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(
+      bCallbackStarted,
+      isFalse,
+      reason: 'The next queued callback started while the cancelled active '
+          'callback was still running.',
+    );
+    expect(aCallbackFinished, isFalse);
+
+    releaseA.complete();
+    await Future.wait([aRejected, bRejected]);
+    expect(bCallbackStarted, isTrue);
   });
 }
 
@@ -341,6 +416,26 @@ class _MockAdapter implements HttpClientAdapter {
     return ResponseBody.fromString(
       '{}',
       200,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _UnauthorizedMockAdapter implements HttpClientAdapter {
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<List<int>>? requestStream,
+    Future? cancelFuture,
+  ) async {
+    return ResponseBody.fromString(
+      '{}',
+      401,
       headers: {
         Headers.contentTypeHeader: [Headers.jsonContentType],
       },
