@@ -30,6 +30,10 @@ See the [Migration Guide][] for the complete breaking changes list.**
   before it completes (e.g. `break` in `await for`), and no longer close an
   already released response again when the request is cancelled afterwards.
 - Add an opt-in way for interceptors to propagate a custom exception type to the caller via `DioException.custom(...)` and `handler.rejectCustom(...)`, so `on MyException catch (e)` matches at the await boundary instead of always seeing `DioException`.
+- Fix `QueuedInterceptor` starting the next queued callback before the active
+  callback finishes when the active request is cancelled. The queue now
+  advances only after the cancelled callback returns, preserving serial
+  execution (for example, a single token refresh instead of two).
 
 ## 5.11.1
 
