@@ -96,7 +96,11 @@ extendedKeyUsage = serverAuth
         await Process.run('openssl', args, workingDirectory: _dir.path);
     if (result.exitCode != 0) {
       throw ProcessException(
-          'openssl', args, '${result.stderr}', result.exitCode);
+        'openssl',
+        args,
+        '${result.stderr}',
+        result.exitCode,
+      );
     }
   }
 

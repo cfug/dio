@@ -28,11 +28,13 @@ void main() {
   group('TLS', () {
     late LocalHttpsServer server;
     setUpAll(() async => server = await LocalHttpsServer.start());
-    final handshakeFailure = throwsA(isA<DioException>().having(
-      (e) => e.error,
-      'cause',
-      isA<HandshakeException>(),
-    ));
+    final handshakeFailure = throwsA(
+      isA<DioException>().having(
+        (e) => e.error,
+        'cause',
+        isA<HandshakeException>(),
+      ),
+    );
 
     test('catch DioException: hostname mismatch', () async {
       final dio = server.client();
@@ -47,7 +49,7 @@ void main() {
       for (final url in [
         server.mismatchedUrl,
         await server.serveExpired(),
-        await server.serveSelfSigned()
+        await server.serveSelfSigned(),
       ]) {
         await expectLater(strict.get(url), handshakeFailure);
         expect((await approving.get(url)).statusCode, 200);
