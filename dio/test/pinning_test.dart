@@ -3,183 +3,83 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
-import 'package:dio/io.dart';
 import 'package:test/test.dart';
 
+import 'local_https_server.dart';
+
 void main() {
-  final trustedCertUrl = 'https://sha256.badssl.com/';
-  final untrustedCertUrl = 'https://wrong.host.badssl.com/';
-
-  /// NOTE: Run scripts/prepare_pinning_certs.sh
-  /// to download the current certs to the file below.
-  String fingerprint() {
-    // OpenSSL output like: SHA256 Fingerprint=EE:5C:E1:DF:A7:A4...
-    // All badssl.com hosts have the same cert, they just have TLS
-    // setting or other differences (like host name) that make them bad.
-    final lines = File('test/_pinning.txt').readAsLinesSync();
-    return lines.first.split('=').last.toLowerCase().replaceAll(':', '');
-  }
-
   group('pinning:', () {
+    late LocalHttpsServer server;
+    setUpAll(() async => server = await LocalHttpsServer.start());
+
+    final handshakeFailure = throwsA(isA<DioException>().having(
+      (e) => e.error,
+      'cause',
+      isA<HandshakeException>(),
+    ));
+
     test('trusted host allowed with no approver', () async {
-      await Dio().get(trustedCertUrl);
+      expect((await server.client().get(server.trustedUrl)).data, 'ok');
     });
 
     test('untrusted host rejected with no approver', () async {
-      DioException? error;
-      try {
-        final dio = Dio();
-        await dio.get(untrustedCertUrl);
-        fail('did not throw');
-      } on DioException catch (e) {
-        error = e;
-      }
-      expect(error, isNotNull);
+      await expectLater(
+          server.client().get(server.mismatchedUrl), handshakeFailure);
     });
 
     test('every certificate tested and rejected', () async {
-      DioException? error;
-      try {
-        final dio = Dio();
-        dio.httpClientAdapter = IOHttpClientAdapter(
-          validateCertificate: (certificate, host, port) => false,
-        );
-        await dio.get(trustedCertUrl);
-        fail('did not throw');
-      } on DioException catch (e) {
-        error = e;
-      }
-      expect(error, isNotNull);
+      final dio = server.client(validateCertificate: (_, __, ___) => false);
+      await expectLater(
+          dio.get(server.trustedUrl),
+          throwsA(isA<DioException>().having(
+            (e) => e.type,
+            'type',
+            DioExceptionType.badCertificate,
+          )));
     });
 
-    test(
-      'trusted certificate tested and allowed',
-      () async {
-        final dio = Dio();
-        // badCertificateCallback never called for trusted certificate
-        dio.httpClientAdapter = IOHttpClientAdapter(
-          validateCertificate: (cert, host, port) =>
-              fingerprint() == sha256.convert(cert!.der).toString(),
-        );
-        final response = await dio.get(
-          trustedCertUrl,
-          options: Options(validateStatus: (status) => true),
-        );
-        expect(response, isNotNull);
-      },
-      tags: ['tls'],
-    );
+    test('trusted certificate tested and allowed', () async {
+      final dio = server.client(
+          validateCertificate: (cert, _, __) =>
+              sha256.convert(cert!.der).toString() == server.fingerprint);
+      expect((await dio.get(server.trustedUrl)).data, 'ok');
+    });
 
-    test(
-      'untrusted certificate tested and allowed',
-      () async {
-        final dio = Dio();
-        // badCertificateCallback must allow the untrusted certificate through
-        dio.httpClientAdapter = IOHttpClientAdapter(
-          createHttpClient: () {
-            return HttpClient()
-              ..badCertificateCallback = (cert, host, port) => true;
-          },
-          validateCertificate: (cert, host, port) {
-            return fingerprint() == sha256.convert(cert!.der).toString();
-          },
-        );
-        final response = await dio.get(
-          untrustedCertUrl,
-          options: Options(validateStatus: (status) => true),
-        );
-        expect(response, isNotNull);
-      },
-      tags: ['tls'],
-    );
+    test('untrusted certificate tested and allowed', () async {
+      final dio = server.client(
+        badCertificateCallback: (_, __, ___) => true,
+        validateCertificate: (cert, _, __) =>
+            sha256.convert(cert!.der).toString() == server.fingerprint,
+      );
+      expect((await dio.get(server.mismatchedUrl)).data, 'ok');
+    });
 
-    test(
-      'untrusted certificate rejected before validateCertificate',
-      () async {
-        DioException? error;
-        try {
-          final dio = Dio();
-          dio.httpClientAdapter = IOHttpClientAdapter(
-            createHttpClient: () {
-              return HttpClient(
-                context: SecurityContext(withTrustedRoots: false),
-              );
-            },
-            validateCertificate: (cert, host, port) =>
-                fail('Should not be evaluated'),
-          );
-          await dio.get(
-            untrustedCertUrl,
-            options: Options(validateStatus: (status) => true),
-          );
-          fail('did not throw');
-        } on DioException catch (e) {
-          error = e;
-        }
-        expect(error, isNotNull);
-      },
-    );
+    test('untrusted certificate rejected before validateCertificate', () async {
+      final dio = server.client(
+          validateCertificate: (_, __, ___) => fail('Unexpected approval'));
+      await expectLater(dio.get(server.mismatchedUrl), handshakeFailure);
+    });
 
-    test(
-      'badCertCallback rejects a non-matching pinned fingerprint',
-      () async {
-        DioException? error;
-        try {
-          final dio = Dio();
-          dio.httpClientAdapter = IOHttpClientAdapter(
-            createHttpClient: () {
-              final effectiveClient = HttpClient(
-                context: SecurityContext(withTrustedRoots: false),
-              );
-              // Pin a fingerprint that is not the served leaf certificate's
-              // so badCertificateCallback rejects the handshake. Previous
-              // revisions pinned a sibling badssl.com host's fingerprint,
-              // which stopped mismatching once all badssl.com hosts started
-              // serving the same wildcard certificate.
-              final pinnedFingerprint = sha256.convert([0]).toString();
-              effectiveClient.badCertificateCallback = (cert, host, port) =>
-                  pinnedFingerprint == sha256.convert(cert.der).toString();
-              return effectiveClient;
-            },
-          );
-          await dio.get(
-            trustedCertUrl,
-            options: Options(validateStatus: (status) => true),
-          );
-          fail('did not throw');
-        } on DioException catch (e) {
-          error = e;
-        }
-        expect(error, isNotNull);
-      },
-      tags: ['tls'],
-    );
+    test('badCertCallback rejects a non-matching pinned fingerprint', () async {
+      var called = false;
+      final wrongPin = sha256.convert([0]);
+      final dio = server.client(badCertificateCallback: (cert, _, __) {
+        called = true;
+        return sha256.convert(cert.der) == wrongPin;
+      });
+      await expectLater(dio.get(server.mismatchedUrl), handshakeFailure);
+      expect(called, isTrue);
+    });
 
-    test(
-      '2 requests == 2 approvals',
-      () async {
-        int approvalCount = 0;
-        final dio = Dio();
-        // badCertificateCallback never called for trusted certificate
-        dio.httpClientAdapter = IOHttpClientAdapter(
-          validateCertificate: (cert, host, port) {
-            approvalCount++;
-            return fingerprint() == sha256.convert(cert!.der).toString();
-          },
-        );
-        Response response = await dio.get(
-          trustedCertUrl,
-          options: Options(validateStatus: (status) => true),
-        );
-        expect(response.data, isNotNull);
-        response = await dio.get(
-          trustedCertUrl,
-          options: Options(validateStatus: (status) => true),
-        );
-        expect(response.data, isNotNull);
-        expect(approvalCount, 2);
-      },
-      tags: ['tls'],
-    );
+    test('2 requests == 2 approvals', () async {
+      var approvals = 0;
+      final dio = server.client(validateCertificate: (cert, _, __) {
+        approvals++;
+        return sha256.convert(cert!.der).toString() == server.fingerprint;
+      });
+      expect((await dio.get(server.trustedUrl)).data, 'ok');
+      expect((await dio.get(server.trustedUrl)).data, 'ok');
+      expect(approvals, 2);
+    });
   });
 }

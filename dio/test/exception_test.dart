@@ -2,8 +2,9 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
-import 'package:dio/io.dart';
 import 'package:test/test.dart';
+
+import 'local_https_server.dart';
 
 void main() {
   /// https://github.com/cfug/diox/issues/66
@@ -24,46 +25,35 @@ void main() {
     expect(DioExceptionType.transformTimeout.index, 8);
   });
 
-  test(
-    'catch DioException: hostname mismatch',
-    () async {
-      DioException? error;
-      try {
-        await Dio().get('https://wrong.host.badssl.com/');
-        fail('did not throw');
-      } on DioException catch (e) {
-        error = e;
-      }
-      expect(error, isNotNull);
-      expect(error.error, isA<HandshakeException>());
-      expect((error.error as HandshakeException).osError, isNotNull);
-      expect(
-        ((error.error as HandshakeException).osError as OSError).message,
-        contains('Hostname mismatch'),
-      );
-    },
-    tags: ['tls'],
-  );
+  group('TLS', () {
+    late LocalHttpsServer server;
+    setUpAll(() async => server = await LocalHttpsServer.start());
+    final handshakeFailure = throwsA(isA<DioException>().having(
+      (e) => e.error,
+      'cause',
+      isA<HandshakeException>(),
+    ));
 
-  test(
-    'allow badssl',
-    () async {
-      final dio = Dio();
-      dio.httpClientAdapter = IOHttpClientAdapter(
-        createHttpClient: () {
-          return HttpClient()
-            ..badCertificateCallback = (cert, host, port) => true;
-        },
-      );
-      Response response = await dio.get('https://wrong.host.badssl.com/');
-      expect(response.statusCode, 200);
-      response = await dio.get('https://expired.badssl.com/');
-      expect(response.statusCode, 200);
-      response = await dio.get('https://self-signed.badssl.com/');
-      expect(response.statusCode, 200);
-    },
-    testOn: '!browser',
-  );
+    test('catch DioException: hostname mismatch', () async {
+      final dio = server.client();
+      expect((await dio.get(server.trustedUrl)).statusCode, 200);
+      await expectLater(dio.get(server.mismatchedUrl), handshakeFailure);
+    });
+
+    test('allow invalid certificates with explicit approval', () async {
+      final strict = server.client();
+      final approving =
+          server.client(badCertificateCallback: (_, __, ___) => true);
+      for (final url in [
+        server.mismatchedUrl,
+        await server.serveExpired(),
+        await server.serveSelfSigned()
+      ]) {
+        await expectLater(strict.get(url), handshakeFailure);
+        expect((await approving.get(url)).statusCode, 200);
+      }
+    });
+  });
 
   test('DioExceptionReadableStringBuilder', () {
     final requestOptions = RequestOptions(path: 'just/a/test', method: 'POST');
