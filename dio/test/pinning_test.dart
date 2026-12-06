@@ -94,5 +94,5 @@ void main() {
       expect((await dio.get(server.trustedUrl)).data, 'ok');
       expect(approvals, 2);
     });
-  });
+  }, tags: 'tls');
 }

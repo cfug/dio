@@ -410,7 +410,10 @@ void main() {
         request.response.statusCode = HttpStatus.noContent;
         request.response.close();
       });
-      dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:${server.port}'));
+      dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:${server.port}'))
+        ..httpClientAdapter = IOHttpClientAdapter(
+          createHttpClient: () => HttpClient()..findProxy = (_) => 'DIRECT',
+        );
       addTearDown(() => dio.close(force: true));
     });
 

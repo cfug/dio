@@ -25,7 +25,10 @@ void basicTests(
           request.response.write('cleartext response');
           request.response.close();
         });
-        final response = await dio.get('http://127.0.0.1:${server.port}/');
+        final response = await HttpOverrides.runZoned(
+          () => dio.get('http://127.0.0.1:${server.port}/'),
+          findProxyFromEnvironment: (_, __) => 'DIRECT',
+        );
         expect(response.data, 'cleartext response');
       },
       testOn: 'vm',

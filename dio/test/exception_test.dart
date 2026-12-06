@@ -55,7 +55,7 @@ void main() {
         expect((await approving.get(url)).statusCode, 200);
       }
     });
-  });
+  }, tags: 'tls');
 
   test('DioExceptionReadableStringBuilder', () {
     final requestOptions = RequestOptions(path: 'just/a/test', method: 'POST');
