@@ -17,7 +17,17 @@ void basicTests(
   group('basic request', () {
     test(
       'works with non-TLS requests',
-      () => dio.get('http://flutter-io.cn/'),
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        addTearDown(() => dio.close(force: true));
+        server.listen((request) {
+          request.response.write('cleartext response');
+          request.response.close();
+        });
+        final response = await dio.get('http://127.0.0.1:${server.port}/');
+        expect(response.data, 'cleartext response');
+      },
       testOn: 'vm',
       tags: 'no_cleartext_http2',
     );
