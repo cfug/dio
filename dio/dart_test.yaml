@@ -11,7 +11,7 @@ presets:
 
 tags:
   tls:
-    skip: "Skipping TLS test with specific setup requirements by default. Use '-P all' to run all tests."
+    skip: "Local TLS tests require openssl on PATH. Use '-P all' to run them."
     presets:
       all:
         skip: false
