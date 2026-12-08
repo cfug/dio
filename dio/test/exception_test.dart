@@ -25,37 +25,41 @@ void main() {
     expect(DioExceptionType.transformTimeout.index, 8);
   });
 
-  group('TLS', () {
-    late LocalHttpsServer server;
-    setUpAll(() async => server = await LocalHttpsServer.start());
-    final handshakeFailure = throwsA(
-      isA<DioException>().having(
-        (e) => e.error,
-        'cause',
-        isA<HandshakeException>(),
-      ),
-    );
+  group(
+    'TLS',
+    () {
+      late LocalHttpsServer server;
+      setUpAll(() async => server = await LocalHttpsServer.start());
+      final handshakeFailure = throwsA(
+        isA<DioException>().having(
+          (e) => e.error,
+          'cause',
+          isA<HandshakeException>(),
+        ),
+      );
 
-    test('catch DioException: hostname mismatch', () async {
-      final dio = server.client();
-      expect((await dio.get(server.trustedUrl)).statusCode, 200);
-      await expectLater(dio.get(server.mismatchedUrl), handshakeFailure);
-    });
+      test('catch DioException: hostname mismatch', () async {
+        final dio = server.client();
+        expect((await dio.get(server.trustedUrl)).statusCode, 200);
+        await expectLater(dio.get(server.mismatchedUrl), handshakeFailure);
+      });
 
-    test('allow invalid certificates with explicit approval', () async {
-      final strict = server.client();
-      final approving =
-          server.client(badCertificateCallback: (_, __, ___) => true);
-      for (final url in [
-        server.mismatchedUrl,
-        await server.serveExpired(),
-        await server.serveSelfSigned(),
-      ]) {
-        await expectLater(strict.get(url), handshakeFailure);
-        expect((await approving.get(url)).statusCode, 200);
-      }
-    });
-  }, tags: 'tls');
+      test('allow invalid certificates with explicit approval', () async {
+        final strict = server.client();
+        final approving =
+            server.client(badCertificateCallback: (_, __, ___) => true);
+        for (final url in [
+          server.mismatchedUrl,
+          await server.serveExpired(),
+          await server.serveSelfSigned(),
+        ]) {
+          await expectLater(strict.get(url), handshakeFailure);
+          expect((await approving.get(url)).statusCode, 200);
+        }
+      });
+    },
+    tags: 'tls',
+  );
 
   test('DioExceptionReadableStringBuilder', () {
     final requestOptions = RequestOptions(path: 'just/a/test', method: 'POST');
