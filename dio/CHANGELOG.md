@@ -7,6 +7,8 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 - Run certificate pinning and TLS exception tests against local HTTPS servers
   instead of relying on badssl.com availability.
+- Fix `ListFormat.tsv` joining values with a literal `\t` (a backslash and a `t`)
+  instead of a tab character.
 
 ## 5.11.1
 
