@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-*None.*
+- Fix uncaught cancellations and connection timeouts while reading a request body on the web.
 
 ## 2.2.2
 
