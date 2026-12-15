@@ -336,6 +336,7 @@ class BrowserHttpClientAdapter implements HttpClientAdapter {
       }
     });
 
+    StreamSubscription<Uint8List>? bodySubscription;
     if (requestStream != null) {
       if (options.method == 'GET') {
         warningLog(
@@ -344,25 +345,35 @@ class BrowserHttpClientAdapter implements HttpClientAdapter {
           StackTrace.current,
         );
       }
-      final completer = Completer<Uint8List>();
-      final sink = ByteConversionSink.withCallback(
-        (bytes) => completer.complete(
-          bytes is Uint8List ? bytes : Uint8List.fromList(bytes),
-        ),
-      );
-      requestStream.listen(
+      // Listen for the response immediately. Cancellation and connection
+      // timeouts can complete it while the request body is still being read.
+      final sink = ByteConversionSink.withCallback((bytes) {
+        if (completer.isCompleted) {
+          return;
+        }
+        try {
+          final data = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
+          xhr.send(data.toJS);
+        } catch (e, s) {
+          completer.completeError(e, s);
+        }
+      });
+      bodySubscription = requestStream.listen(
         sink.add,
-        onError: (Object e, StackTrace s) => completer.completeError(e, s),
+        onError: (Object e, StackTrace s) {
+          if (!completer.isCompleted) {
+            completer.completeError(e, s);
+          }
+        },
         onDone: sink.close,
         cancelOnError: true,
       );
-      final bytes = await completer.future;
-      xhr.send(bytes.toJS);
     } else {
       xhr.send();
     }
     return completer.future.whenComplete(() {
       xhrs.remove(xhr);
+      unawaited(bodySubscription?.cancel().catchError(warningLog));
     });
   }
 
