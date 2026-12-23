@@ -19,8 +19,8 @@ const kIsWeb = _kIsWebInterop || _kIsWebUtil || identical(0, 0.0);
 const kReleaseMode = bool.fromEnvironment('dart.vm.product');
 
 /// Pipes all data and errors from [stream] into [sink]. Completes [Future] once
-/// [stream] is done. Unlike [store], [sink] remains open after [stream] is
-/// done.
+/// [stream] is done. Unlike [Stream.pipe], [sink] remains open after [stream]
+/// is done.
 Future<void> writeStreamToSink<T>(Stream<T> stream, EventSink<T> sink) {
   final completer = Completer<void>();
   stream.listen(

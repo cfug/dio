@@ -8,6 +8,8 @@ See the [Migration Guide][] for the complete breaking changes list.**
 - Fix crash on 1xx informational responses (e.g. `103 Early Hints`): 
   A malformed 1xx response carrying END_STREAM now fails fast with
   a `connectionError` instead of hanging until `receiveTimeout`.
+- Fix the `validateCertificate` doc, which linked to a `badCertificateCallback`
+  field instead of `onBadCertificate`.
 
 ## 2.9.0
 

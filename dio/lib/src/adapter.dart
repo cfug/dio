@@ -11,7 +11,7 @@ import 'options.dart';
 import 'redirect_record.dart';
 
 /// {@template dio.HttpClientAdapter}
-/// [HttpAdapter] is a bridge between [Dio] and [HttpClient].
+/// [HttpClientAdapter] is a bridge between [Dio] and [HttpClient].
 ///
 /// [Dio] implements standard and friendly API for developer.
 /// [HttpClient] is the real object that makes Http
