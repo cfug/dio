@@ -5,6 +5,11 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
+- Fix the `queryParameters` doc of `BaseOptions` and `RequestOptions`,
+  which said list values default to `ListFormat.multiCompatible`.
+  They are encoded with `listFormat`, which defaults to `ListFormat.multi`.
+- Run certificate pinning and TLS exception tests against local HTTPS servers
+  instead of relying on badssl.com availability.
 - Add an opt-in way for interceptors to propagate a custom exception type to the caller via `DioException.custom(...)` and `handler.rejectCustom(...)`, so `on MyException catch (e)` matches at the await boundary instead of always seeing `DioException`.
 
 ## 5.11.1
