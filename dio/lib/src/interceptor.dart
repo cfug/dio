@@ -24,6 +24,12 @@ abstract class _BaseHandler {
   final _completer = Completer<InterceptorState>();
   void Function()? _processNextInQueue;
 
+  /// The [Future] returned by an `async` interceptor callback, when the
+  /// callback is dispatched through [_InterceptorWrapperMixin]. The public
+  /// callback typedefs are `void`, so the mixin cannot return it; the queued
+  /// interceptor reads it here to know when the callback has finished.
+  Future<dynamic>? _callbackFuture;
+
   @protected
   Future<InterceptorState> get future => _completer.future;
 
@@ -340,6 +346,7 @@ mixin _InterceptorWrapperMixin on Interceptor {
     }
     final dynamic dynamicCallback = callback;
     final result = dynamicCallback(options, handler);
+    handler._callbackFuture = result is Future<dynamic> ? result : null;
     _observeInterceptorCallback(
       result,
       handler,
@@ -362,6 +369,7 @@ mixin _InterceptorWrapperMixin on Interceptor {
     }
     final dynamic dynamicCallback = callback;
     final result = dynamicCallback(response, handler);
+    handler._callbackFuture = result is Future<dynamic> ? result : null;
     _observeInterceptorCallback(
       result,
       handler,
@@ -388,6 +396,7 @@ mixin _InterceptorWrapperMixin on Interceptor {
     }
     final dynamic dynamicCallback = callback;
     final result = dynamicCallback(err, handler);
+    handler._callbackFuture = result is Future<dynamic> ? result : null;
     _observeInterceptorCallback(
       result,
       handler,
@@ -613,22 +622,37 @@ class QueuedInterceptor extends Interceptor {
 
       task.handler._processNextInQueue = advance;
 
-      // If the request is cancelled while the interceptor callback is still
-      // pending — i.e. it never calls next/resolve/reject, e.g. an async
-      // `onRequest` awaiting a token refresh that gets cancelled — the
-      // handler's completer would never complete. Since the queue only
-      // advances through the handler, the active slot would never be released
-      // and every subsequent request routed through this interceptor would
-      // stall forever. Releasing the slot on cancellation keeps the queue
-      // moving; `advance` is idempotent, so a later normal completion (if the
-      // callback eventually resumes) is a no-op. The hook is only registered
-      // for the active task, so a queued task is never advanced out of turn.
-      _cancelTokenOf(task.data)?.whenCancel.then((_) {
+      // A cancelled request completes its request future without necessarily
+      // completing the queued handler. If the active callback never calls
+      // next/resolve/reject, the queue would stall forever. Releasing the slot
+      // immediately on cancellation, however, lets the next callback run while
+      // this one is still in flight, breaking the serial guarantee that
+      // [QueuedInterceptor] provides (e.g. two token refreshes running at
+      // once). Instead, release the slot only once the callback has returned:
+      // either it completed the handler, or it returned without doing so after
+      // observing the cancellation. `advance` is idempotent, so a normal
+      // completion and the cancellation path cannot double-advance.
+      bool cancelled = false;
+      bool callbackCompleted = false;
+      void advanceIfCancelled() {
         final ref = taskRef;
-        if (ref != null && !ref.handler.isCompleted) {
+        if (cancelled &&
+            callbackCompleted &&
+            ref != null &&
+            !ref.handler.isCompleted) {
           advance();
         }
+      }
+
+      _cancelTokenOf(task.data)?.whenCancel.then((_) {
+        cancelled = true;
+        advanceIfCancelled();
       });
+
+      void onCallbackCompleted() {
+        callbackCompleted = true;
+        advanceIfCancelled();
+      }
 
       try {
         final result = callback(task.data, task.handler);
@@ -637,6 +661,19 @@ class QueuedInterceptor extends Interceptor {
           task.handler,
           (error, stackTrace) => onError(error, stackTrace, task.handler),
         );
+        // Wait for the callback's own async body to settle before allowing the
+        // queue to move on, so callbacks never overlap. Wrapper-based
+        // interceptors return `void`, so their runtime [Future] is read from
+        // the handler instead.
+        final callbackFuture =
+            result is Future<dynamic> ? result : task.handler._callbackFuture;
+        if (callbackFuture != null) {
+          callbackFuture
+              .then<void>((_) {}, onError: (Object _, StackTrace __) {})
+              .whenComplete(onCallbackCompleted);
+        } else {
+          onCallbackCompleted();
+        }
       } catch (e, stackTrace) {
         // Handle synchronous exceptions thrown by interceptor callbacks.
         // Without this, the request would hang indefinitely because the
