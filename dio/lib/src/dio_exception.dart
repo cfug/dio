@@ -218,15 +218,18 @@ class DioException implements Exception {
   /// Example:
   /// ```dart
   /// dio.interceptors.add(InterceptorsWrapper(
-  ///   onResponse: (response, handler) {
-  ///     if (response.statusCode == 401) {
+  ///   onError: (err, handler) {
+  ///     // The default `validateStatus` only accepts 2xx status codes,
+  ///     // so a 401 response reaches `onError` instead of `onResponse`.
+  ///     if (err.response?.statusCode == 401) {
   ///       handler.reject(DioException.custom(
   ///         UnauthorizedException(),
-  ///         requestOptions: response.requestOptions,
+  ///         requestOptions: err.requestOptions,
+  ///         response: err.response,
   ///       ));
   ///       return;
   ///     }
-  ///     handler.next(response);
+  ///     handler.next(err);
   ///   },
   /// ));
   ///

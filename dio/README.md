@@ -42,6 +42,7 @@ Timeout, Custom adapters, Transformers, etc.
     * [Response](#response)
     * [Interceptors](#interceptors)
       * [Resolve and reject the request](#resolve-and-reject-the-request)
+        * [Throwing custom exceptions from interceptors](#throwing-custom-exceptions-from-interceptors)
       * [QueuedInterceptor](#queuedinterceptor)
         * [Example](#example)
       * [LogInterceptor](#loginterceptor)
@@ -564,15 +565,14 @@ directly, opt in via `DioException.custom(...)` or
 class UnauthorizedException implements Exception {}
 
 dio.interceptors.add(InterceptorsWrapper(
-  onResponse: (response, handler) {
-    if (response.statusCode == 401) {
-      handler.rejectCustom(
-        UnauthorizedException(),
-        response.requestOptions,
-      );
+  onError: (err, handler) {
+    // The default `validateStatus` only accepts 2xx status codes,
+    // so a 401 response reaches `onError` instead of `onResponse`.
+    if (err.response?.statusCode == 401) {
+      handler.rejectCustom(UnauthorizedException(), err.requestOptions);
       return;
     }
-    handler.next(response);
+    handler.next(err);
   },
 ));
 
@@ -584,6 +584,7 @@ try {
 ```
 
 See `DioException.custom` for the full signature.
+There is a complete example [here](../example_dart/lib/custom_exception_interceptor.dart).
 
 #### QueuedInterceptor
 
@@ -692,10 +693,10 @@ StackTrace? stackTrace;
 /// The error message that throws a [DioException].
 String? message;
 
-/// When `true`, the request pipeline rethrows [error] verbatim at its
-/// final boundary instead of throwing this `DioException`. Set by
-/// [DioException.custom] / `handler.rejectCustom`. Defaults to `false`.
-bool isCustom;
+/// Whether the caller of the request receives [error] itself instead of this
+/// `DioException`. Only `true` for exceptions created by [DioException.custom]
+/// or `handler.rejectCustom(...)`, and for their copies.
+bool get isCustom;
 ```
 
 ### DioExceptionType
