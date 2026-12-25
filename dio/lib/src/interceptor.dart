@@ -148,16 +148,25 @@ class RequestInterceptorHandler extends _BaseHandler {
     );
     _processNextInQueue?.call();
   }
+}
 
+/// Adds [rejectCustom] to [RequestInterceptorHandler].
+///
+/// It is not an instance method because classes using
+/// `implements RequestInterceptorHandler` would then have to add it.
+extension RequestInterceptorHandlerCustomExtension
+    on RequestInterceptorHandler {
   /// Rejects the request with a [DioException.custom] wrapping [error] and
   /// signals the pipeline to rethrow [error] verbatim to the caller of the
   /// request method, preserving its runtime type.
   ///
   /// Use when you want callers to `on MyException catch (e)` directly,
   /// rather than `on DioException catch (e) { final inner = e.error; ... }`.
-  /// See [DioException.custom] for details.
+  /// To attach a response, a message or a stack trace, pass a
+  /// [DioException.custom] to [RequestInterceptorHandler.reject] instead.
   ///
-  /// [callFollowingErrorInterceptor] has the same effect as in [reject].
+  /// [callFollowingErrorInterceptor] has the same effect as in
+  /// [RequestInterceptorHandler.reject].
   ///
   /// Resolves https://github.com/cfug/dio/issues/1950.
   void rejectCustom(
@@ -221,8 +230,15 @@ class ResponseInterceptorHandler extends _BaseHandler {
     );
     _processNextInQueue?.call();
   }
+}
 
-  /// See [RequestInterceptorHandler.rejectCustom].
+/// Adds [rejectCustom] to [ResponseInterceptorHandler].
+///
+/// It is not an instance method because classes using
+/// `implements ResponseInterceptorHandler` would then have to add it.
+extension ResponseInterceptorHandlerCustomExtension
+    on ResponseInterceptorHandler {
+  /// See [RequestInterceptorHandlerCustomExtension.rejectCustom].
   void rejectCustom(
     Object error,
     RequestOptions requestOptions, [
@@ -285,8 +301,14 @@ class ErrorInterceptorHandler extends _BaseHandler {
     );
     _processNextInQueue?.call();
   }
+}
 
-  /// See [RequestInterceptorHandler.rejectCustom].
+/// Adds [rejectCustom] to [ErrorInterceptorHandler].
+///
+/// It is not an instance method because classes using
+/// `implements ErrorInterceptorHandler` would then have to add it.
+extension ErrorInterceptorHandlerCustomExtension on ErrorInterceptorHandler {
+  /// See [RequestInterceptorHandlerCustomExtension.rejectCustom].
   void rejectCustom(
     Object error,
     RequestOptions requestOptions, [

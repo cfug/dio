@@ -1680,6 +1680,23 @@ void main() {
       );
     });
 
+    test('classes implementing the handlers support rejectCustom', () {
+      final fake = _ImplementsHandlers();
+      final RequestInterceptorHandler requestHandler = fake;
+      final ResponseInterceptorHandler responseHandler = fake;
+      final ErrorInterceptorHandler errorHandler = fake;
+      final options = RequestOptions();
+      requestHandler.rejectCustom('request', options, true);
+      responseHandler.rejectCustom('response', options);
+      errorHandler.rejectCustom('error', options, true);
+      expect(
+        fake.rejected.map((e) => e.error),
+        ['request', 'response', 'error'],
+      );
+      expect(fake.rejected.map((e) => e.isCustom), everyElement(isTrue));
+      expect(fake.callFollowing, [true, false, true]);
+    });
+
     test('classes implementing DioException are not unwrapped', () async {
       final error = _ImplementsDioException(_MyApiException('wrapped'));
       final dio = Dio()
@@ -2104,5 +2121,41 @@ class _ImplementsDioException implements DioException {
     String? message,
   }) {
     return _ImplementsDioException(error ?? this.error);
+  }
+}
+
+/// A class that **implements** the interceptor handlers, as handwritten test
+/// fakes do. A new member on any of them stops this file from compiling.
+class _ImplementsHandlers
+    implements
+        RequestInterceptorHandler,
+        ResponseInterceptorHandler,
+        ErrorInterceptorHandler {
+  final rejected = <DioException>[];
+  final callFollowing = <bool>[];
+
+  @override
+  Future<InterceptorState> get future => throw UnimplementedError();
+
+  @override
+  bool get isCompleted => rejected.isNotEmpty;
+
+  @override
+  void next(Object data) => throw UnimplementedError();
+
+  @override
+  void resolve(
+    Response response, [
+    bool callFollowingResponseInterceptor = false,
+  ]) =>
+      throw UnimplementedError();
+
+  @override
+  void reject(
+    DioException error, [
+    bool callFollowingErrorInterceptor = false,
+  ]) {
+    rejected.add(error);
+    callFollowing.add(callFollowingErrorInterceptor);
   }
 }
