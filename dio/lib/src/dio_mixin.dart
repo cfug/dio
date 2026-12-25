@@ -416,6 +416,8 @@ abstract class DioMixin implements Dio {
 
   @override
   Future<Response<T>> fetch<T>(RequestOptions requestOptions) async {
+    final callerCancelToken = requestOptions.cancelToken;
+
     if (T != dynamic &&
         !(requestOptions.responseType == ResponseType.bytes ||
             requestOptions.responseType == ResponseType.stream)) {
@@ -555,26 +557,30 @@ abstract class DioMixin implements Dio {
         return state;
       }
       final options = state.data as RequestOptions;
+      final dispatch = Future(() async {
+        requestOptions = options;
+        try {
+          final response = await _dispatchRequest<T>(
+            options,
+            callerCancelToken: callerCancelToken,
+          );
+          return InterceptorState(
+            response,
+            InterceptorResultType.resolveCallFollowing,
+          );
+        } on DioException catch (error) {
+          Error.throwWithStackTrace(
+            InterceptorState(
+              error,
+              InterceptorResultType.rejectCallFollowing,
+            ),
+            error.stackTrace,
+          );
+        }
+      });
       return listenCancelForAsyncTask(
-        options.cancelToken,
-        Future(() async {
-          requestOptions = options;
-          try {
-            final response = await _dispatchRequest<T>(options);
-            return InterceptorState(
-              response,
-              InterceptorResultType.resolveCallFollowing,
-            );
-          } on DioException catch (error) {
-            Error.throwWithStackTrace(
-              InterceptorState(
-                error,
-                InterceptorResultType.rejectCallFollowing,
-              ),
-              error.stackTrace,
-            );
-          }
-        }),
+        callerCancelToken,
+        listenCancelForAsyncTask(options.cancelToken, dispatch),
       );
     });
 
@@ -617,21 +623,41 @@ abstract class DioMixin implements Dio {
     }
   }
 
-  Future<Response<dynamic>> _dispatchRequest<T>(RequestOptions reqOpt) async {
+  Future<Response<dynamic>> _dispatchRequest<T>(
+    RequestOptions reqOpt, {
+    CancelToken? callerCancelToken,
+  }) async {
     final cancelToken = reqOpt.cancelToken;
+    final Future<void>? cancelFuture;
+    if (callerCancelToken == null ||
+        identical(callerCancelToken, cancelToken)) {
+      cancelFuture = cancelToken?.whenCancel.then<void>((_) {});
+    } else if (cancelToken == null) {
+      cancelFuture = callerCancelToken.whenCancel.then<void>((_) {});
+    } else {
+      cancelFuture = Future.any<void>([
+        callerCancelToken.whenCancel.then<void>((_) {}),
+        cancelToken.whenCancel.then<void>((_) {}),
+      ]);
+    }
     try {
+      checkCancelled(callerCancelToken);
       checkCancelled(cancelToken);
-      final stream = await _transformData(reqOpt);
+      final stream = await listenCancelForAsyncTask(
+        callerCancelToken,
+        listenCancelForAsyncTask(cancelToken, _transformData(reqOpt)),
+      );
+      checkCancelled(callerCancelToken);
       checkCancelled(cancelToken);
       final operation = CancelableOperation.fromFuture(
         httpClientAdapter.fetch(
           reqOpt,
           stream,
-          cancelToken?.whenCancel,
+          cancelFuture,
         ),
       );
       final operationWeakReference = WeakReference(operation);
-      cancelToken?.whenCancel.whenComplete(() {
+      cancelFuture?.whenComplete(() {
         operationWeakReference.target?.cancel();
       });
       final responseBody = await operation.value;
@@ -670,6 +696,7 @@ abstract class DioMixin implements Dio {
       } else {
         responseBody.close();
       }
+      checkCancelled(callerCancelToken);
       checkCancelled(cancelToken);
       if (statusOk) {
         return ret;
