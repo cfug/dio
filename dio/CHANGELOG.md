@@ -5,6 +5,11 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
+- Run certificate pinning and TLS exception tests against local HTTPS servers
+  instead of relying on badssl.com availability.
+
+## 5.11.1
+
 - Fix response stream not propagating backpressure to the underlying socket.
   When a consumer paused the stream, the source subscription was never paused,
   so the network kept buffering response data into memory, risking OOM on

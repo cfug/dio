@@ -399,15 +399,32 @@ void main() {
   });
 
   group('Empty cookies', () {
+    late Dio dio;
+    late List<String>? receivedCookies;
+
+    setUp(() async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) {
+        receivedCookies = request.headers[HttpHeaders.cookieHeader];
+        request.response.statusCode = HttpStatus.noContent;
+        request.response.close();
+      });
+      dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:${server.port}'))
+        ..httpClientAdapter = IOHttpClientAdapter(
+          createHttpClient: () => HttpClient()..findProxy = (_) => 'DIRECT',
+        );
+      addTearDown(() => dio.close(force: true));
+    });
+
     test('not produced by default', () async {
-      final dio = Dio();
       dio.interceptors.add(CookieManager(CookieJar()));
-      final response = await dio.get('http://www.gstatic.com/generate_204');
-      expect(response.requestOptions.headers[HttpHeaders.cookieHeader], null);
+      final response = await dio.get('/');
+      expect(response.statusCode, HttpStatus.noContent);
+      expect(receivedCookies, isNull);
     });
 
     test('can be parsed', () async {
-      final dio = Dio();
       dio.interceptors
         ..add(
           InterceptorsWrapper(
@@ -419,8 +436,9 @@ void main() {
           ),
         )
         ..add(CookieManager(CookieJar()));
-      final response = await dio.get('http://www.gstatic.com/generate_204');
-      expect(response.requestOptions.headers[HttpHeaders.cookieHeader], null);
+      final response = await dio.get('/');
+      expect(response.statusCode, HttpStatus.noContent);
+      expect(receivedCookies, isNull);
     });
   });
 

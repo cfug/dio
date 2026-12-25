@@ -24,11 +24,14 @@ jobs:
       contents: read
       pull-requests: write
       artifact-metadata: read
-    if: github.event.workflow_run.event == 'pull_request'
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login != 'dependabot[bot]'
     steps:
       - name: Download artifact
         id: download-artifact
-        uses: dawidd6/action-download-artifact@b6e2e70617bc3265edd6dab6c906732b2f1ae151 #v21
+        uses: dawidd6/action-download-artifact@a92c7ae74cf1df8810783758581e485ac3aaa309 #v28
         with:
           workflow: tests.yml
           workflow_conclusion: success

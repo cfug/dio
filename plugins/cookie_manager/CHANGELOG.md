@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-*None.*
+- Test empty cookie headers against a local HTTP server instead of gstatic.com.
 
 ## 3.5.0
 

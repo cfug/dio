@@ -5,6 +5,12 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
+- Fix crash on 1xx informational responses (e.g. `103 Early Hints`): 
+  A malformed 1xx response carrying END_STREAM now fails fast with
+  a `connectionError` instead of hanging until `receiveTimeout`.
+
+## 2.9.0
+
 - Expose `supportedProtocols` on `ConnectionManager` (defaults to `['h2']`,
   fully backwards-compatible). Setting it to `['h2', 'http/1.1']` fixes
   `fallbackAdapter` silently never firing against RFC 7301-compliant servers
@@ -14,6 +20,9 @@ See the [Migration Guide][] for the complete breaking changes list.**
   successful TLS handshake (server selected `http/1.1` instead of `h2`),
   the `SecureSocket` is now explicitly destroyed before routing to
   `fallbackAdapter`, rather than being abandoned.
+- Deprecate the misspelled `ConnectionManager.handshakeTimout` parameter in
+  favor of the correctly spelled `handshakeTimeout`; the deprecated alias
+  keeps working and is scheduled for removal in 3.0.0.
 
 ## 2.8.0
 
