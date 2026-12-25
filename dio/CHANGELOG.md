@@ -12,6 +12,11 @@ See the [Migration Guide][] for the complete breaking changes list.**
 - Fix the `queryParameters` doc of `BaseOptions` and `RequestOptions`,
   which said list values default to `ListFormat.multiCompatible`.
   They are encoded with `listFormat`, which defaults to `ListFormat.multi`.
+- Fix `IOHttpClientAdapter` leaking a pooled connection when `connectTimeout`
+  fires while the request is still waiting for a connection. With
+  `HttpClient.maxConnectionsPerHost` set, the leaked connections could occupy
+  every slot of a host, making all later requests to it fail with
+  `connectionTimeout` until the client was recreated.
 - Run certificate pinning and TLS exception tests against local HTTPS servers
   instead of relying on badssl.com availability.
 

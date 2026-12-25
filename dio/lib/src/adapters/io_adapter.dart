@@ -85,6 +85,15 @@ class IOHttpClientAdapter implements HttpClientAdapter {
         request = await reqFuture.timeout(
           connectionTimeout,
           onTimeout: () {
+            // The timeout only stops waiting, `openUrl` keeps running and
+            // cannot be cancelled. If it completes later, e.g. after waiting
+            // for a free slot under `HttpClient.maxConnectionsPerHost`,
+            // the request holds a pooled connection that would never be
+            // released, so it has to be aborted.
+            reqFuture.then<void>(
+              (request) => request.abort(),
+              onError: (Object _) {},
+            );
             throw DioException.connectionTimeout(
               requestOptions: options,
               timeout: connectionTimeout,
