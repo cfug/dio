@@ -111,7 +111,8 @@ mixin OptionsMixin {
 
   /// Common query parameters.
   ///
-  /// List values use the default [ListFormat.multiCompatible].
+  /// List values are encoded with the `listFormat` option,
+  /// which defaults to [ListFormat.multi].
   /// The value can be overridden per parameter by adding a [ListParam]
   /// object wrapping the actual List value and the desired format.
   late Map<String, dynamic /*String|Iterable<String>*/ > queryParameters;
