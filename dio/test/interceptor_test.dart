@@ -1559,14 +1559,16 @@ void main() {
     test(
       'copyWith preserves isCustom through onError chain',
       () async {
+        final error = _MyApiException('original');
+        final received = <DioException>[];
         final dio = Dio()
           ..options.baseUrl = MockAdapter.mockBase
           ..httpClientAdapter = MockAdapter()
-          ..interceptors.add(
+          ..interceptors.addAll([
             InterceptorsWrapper(
               onResponse: (response, handler) {
                 handler.rejectCustom(
-                  _MyApiException('original'),
+                  error,
                   response.requestOptions,
                   true, // callFollowingErrorInterceptor
                 );
@@ -1576,15 +1578,72 @@ void main() {
                 handler.next(err.copyWith(message: 'enriched'));
               },
             ),
-          );
-        await expectLater(
-          dio.get('/test'),
-          throwsA(
-            isA<_MyApiException>().having((e) => e.code, 'code', 'original'),
-          ),
-        );
+            QueuedInterceptorsWrapper(
+              onError: (err, handler) {
+                handler.next(
+                  err.copyWith(type: DioExceptionType.badResponse),
+                );
+              },
+            ),
+            InterceptorsWrapper(
+              onError: (err, handler) {
+                received.add(err);
+                handler.next(err);
+              },
+            ),
+          ]);
+        await expectLater(dio.get('/test'), throwsA(same(error)));
+        expect(received.single.isCustom, isTrue);
+        expect(received.single.error, same(error));
+        expect(received.single.message, 'enriched');
+        expect(received.single.type, DioExceptionType.badResponse);
       },
     );
+
+    test('subclasses overriding copyWith keep their own type', () async {
+      final dio = Dio()
+        ..options.baseUrl = MockAdapter.mockBase
+        ..httpClientAdapter = MockAdapter()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onResponse: (response, handler) {
+              handler.reject(
+                _OverridesCopyWithException(
+                  requestOptions: response.requestOptions,
+                  error: _MyApiException('wrapped'),
+                ),
+                true,
+              );
+            },
+            onError: (err, handler) {
+              handler.next(err.copyWith(message: 'enriched'));
+            },
+          ),
+        );
+      await expectLater(
+        dio.get('/test'),
+        throwsA(
+          isA<_OverridesCopyWithException>()
+              .having((e) => e.isCustom, 'isCustom', isFalse)
+              .having((e) => e.error, 'error', isA<_MyApiException>())
+              .having((e) => e.message, 'message', 'enriched'),
+        ),
+      );
+    });
+
+    test('classes implementing DioException are not unwrapped', () async {
+      final error = _ImplementsDioException(_MyApiException('wrapped'));
+      final dio = Dio()
+        ..options.baseUrl = MockAdapter.mockBase
+        ..httpClientAdapter = MockAdapter()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onResponse: (response, handler) => handler.reject(error, true),
+          ),
+        );
+      await expectLater(dio.get('/test'), throwsA(same(error)));
+      expect(error.isCustom, isFalse);
+    });
 
     test('rejectCustom works inside QueuedInterceptor', () async {
       final dio = Dio()
@@ -1925,5 +1984,76 @@ class _AsyncImplementsInterceptor implements Interceptor {
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
     handler.next(err);
+  }
+}
+
+/// Overrides [copyWith] with the signature it had before
+/// https://github.com/cfug/dio/issues/1950.
+///
+/// Adding a parameter to [DioException.copyWith] makes this class an invalid
+/// override, which stops this file from compiling.
+class _OverridesCopyWithException extends DioException {
+  _OverridesCopyWithException({
+    required super.requestOptions,
+    super.error,
+    super.message,
+  });
+
+  @override
+  DioException copyWith({
+    RequestOptions? requestOptions,
+    Response? response,
+    DioExceptionType? type,
+    Object? error,
+    StackTrace? stackTrace,
+    String? message,
+  }) {
+    return _OverridesCopyWithException(
+      requestOptions: requestOptions ?? this.requestOptions,
+      error: error ?? this.error,
+      message: message ?? this.message,
+    );
+  }
+}
+
+/// A class that **implements** [DioException] rather than extending it, with
+/// the members it had before https://github.com/cfug/dio/issues/1950.
+///
+/// Adding a public member to [DioException] stops this file from compiling,
+/// and reading a private one from the pipeline throws a [NoSuchMethodError].
+class _ImplementsDioException implements DioException {
+  _ImplementsDioException(this.error);
+
+  @override
+  final Object? error;
+
+  @override
+  RequestOptions get requestOptions => RequestOptions();
+
+  @override
+  Response? get response => null;
+
+  @override
+  DioExceptionType get type => DioExceptionType.unknown;
+
+  @override
+  StackTrace get stackTrace => StackTrace.empty;
+
+  @override
+  String? get message => null;
+
+  @override
+  DioExceptionReadableStringBuilder? stringBuilder;
+
+  @override
+  DioException copyWith({
+    RequestOptions? requestOptions,
+    Response? response,
+    DioExceptionType? type,
+    Object? error,
+    StackTrace? stackTrace,
+    String? message,
+  }) {
+    return _ImplementsDioException(error ?? this.error);
   }
 }

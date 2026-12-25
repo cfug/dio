@@ -79,7 +79,6 @@ class DioException implements Exception {
     this.error,
     StackTrace? stackTrace,
     this.message,
-    this.isCustom = false,
   }) : stackTrace = identical(stackTrace, StackTrace.empty)
             ? requestOptions.sourceStackTrace ?? StackTrace.current
             : stackTrace ??
@@ -250,14 +249,13 @@ class DioException implements Exception {
     Response? response,
     String? message,
   }) =>
-      DioException(
+      _CustomDioException(
         type: DioExceptionType.unknown,
         requestOptions: requestOptions,
         response: response,
         error: error,
         stackTrace: stackTrace,
         message: message,
-        isCustom: true,
       );
 
   /// The request info for the request that throws exception.
@@ -283,18 +281,6 @@ class DioException implements Exception {
   /// The error message that throws a [DioException].
   final String? message;
 
-  /// When `true`, signals that [error] should be rethrown verbatim by
-  /// the request pipeline at the final boundary of `Dio.fetch`,
-  /// preserving its runtime type for the caller.
-  ///
-  /// Set automatically by [DioException.custom] and by the
-  /// `rejectCustom(...)` helpers on interceptor handlers. Defaults
-  /// to `false` for all other constructors and factories — existing
-  /// behavior is unchanged.
-  ///
-  /// Resolves https://github.com/cfug/dio/issues/1950.
-  final bool isCustom;
-
   /// Users can customize the content of [toString] when thrown.
   static DioExceptionReadableStringBuilder readableStringBuilder =
       defaultDioExceptionReadableStringBuilder;
@@ -311,16 +297,15 @@ class DioException implements Exception {
     Object? error,
     StackTrace? stackTrace,
     String? message,
-    bool? isCustom,
   }) {
-    return DioException(
+    final constructor = isCustom ? _CustomDioException.new : DioException.new;
+    return constructor(
       requestOptions: requestOptions ?? this.requestOptions,
       response: response ?? this.response,
       type: type ?? this.type,
       error: error ?? this.error,
       stackTrace: stackTrace ?? this.stackTrace,
       message: message ?? this.message,
-      isCustom: isCustom ?? this.isCustom,
     );
   }
 
@@ -378,6 +363,36 @@ class DioException implements Exception {
 
     return buffer.toString();
   }
+}
+
+/// The [DioException] created by [DioException.custom] and by copying one.
+///
+/// The type itself is the marker behind [DioExceptionCustomExtension.isCustom].
+/// A new member on [DioException], or a new parameter on
+/// [DioException.copyWith], would break classes that implement or extend
+/// [DioException], even if they never use custom exceptions.
+class _CustomDioException extends DioException {
+  _CustomDioException({
+    required super.requestOptions,
+    super.response,
+    super.type,
+    super.error,
+    super.stackTrace,
+    super.message,
+  });
+}
+
+/// Identifies the exceptions created by [DioException.custom].
+extension DioExceptionCustomExtension on DioException {
+  /// Whether the request pipeline rethrows [error] verbatim at the final
+  /// boundary of `Dio.fetch`, preserving its runtime type for the caller.
+  ///
+  /// `true` for exceptions created by [DioException.custom] or by the
+  /// `rejectCustom(...)` helpers on interceptor handlers, and for their
+  /// [copyWith] copies. `false` for every other [DioException], including
+  /// subclasses and implementations, which already reach the caller as they
+  /// are.
+  bool get isCustom => this is _CustomDioException;
 }
 
 /// The readable string builder's signature of
