@@ -244,6 +244,10 @@ class DioException implements Exception {
   /// `onError` interceptors and through `QueuedInterceptor`s. The
   /// inner [error] is only thrown at the final boundary of `Dio.fetch`.
   ///
+  /// Requests that an interceptor sends through the same `Dio` have that
+  /// boundary too, so they throw [error] and not a [DioException]. Catch it
+  /// there and pass it on with `handler.rejectCustom`.
+  ///
   /// Resolves https://github.com/cfug/dio/issues/1950.
   factory DioException.custom(
     Object error, {

@@ -1805,6 +1805,34 @@ void main() {
       final ex = DioException(requestOptions: RequestOptions());
       expect(ex.isCustom, isFalse);
     });
+
+    test('requests sent by an interceptor are unwrapped too', () async {
+      final error = _MyApiException('unauthorized');
+      final caught = <Object>[];
+      final dio = Dio()
+        ..options.baseUrl = MockAdapter.mockBase
+        ..httpClientAdapter = MockAdapter();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) async {
+            if (options.path == '/test-auth') {
+              handler.next(options);
+              return;
+            }
+            try {
+              handler.resolve(await dio.get('/test-auth'));
+            } on _MyApiException catch (e) {
+              caught.add(e);
+              handler.rejectCustom(e, options);
+            }
+          },
+          onError: (err, handler) =>
+              handler.rejectCustom(error, err.requestOptions),
+        ),
+      );
+      await expectLater(dio.get('/test'), throwsA(same(error)));
+      expect(caught, [same(error)]);
+    });
   });
 
   test('Size of Interceptors', () {

@@ -574,6 +574,9 @@ try {
 }
 ```
 
+拦截器通过同一个 `dio` 发起的请求（例如刷新 token 后重试）同样会抛出自定义异常，
+而不是 `DioException`。请在拦截器中捕获它，并通过 `handler.rejectCustom(...)` 继续传递。
+
 完整的参数请参考 `DioException.custom`。
 完整的示例请查看 [这里](../example_dart/lib/custom_exception_interceptor.dart)。
 

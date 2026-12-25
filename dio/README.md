@@ -583,6 +583,10 @@ try {
 }
 ```
 
+Requests that an interceptor sends through the same `dio`, such as a retry
+after refreshing a token, throw the custom exception as well, not a
+`DioException`. Catch it there and pass it on with `handler.rejectCustom(...)`.
+
 See `DioException.custom` for the full signature.
 There is a complete example [here](../example_dart/lib/custom_exception_interceptor.dart).
 
