@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix uncaught cancellations and connection timeouts while reading a request body on the web.
 - Stop reporting `withCredentials` as a reason for a CORS preflight request.
   Credentialed simple requests are not preflighted, so they no longer log the
   preflight warning or get the "not a CORS simple request" error hint.
