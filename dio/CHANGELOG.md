@@ -10,6 +10,8 @@ See the [Migration Guide][] for the complete breaking changes list.**
   `HttpClient.maxConnectionsPerHost` set, the leaked connections could occupy
   every slot of a host, making all later requests to it fail with
   `connectionTimeout` until the client was recreated.
+- Run certificate pinning and TLS exception tests against local HTTPS servers
+  instead of relying on badssl.com availability.
 
 ## 5.11.1
 
