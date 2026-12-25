@@ -45,7 +45,7 @@ jobs:
         with:
           cache: true
           flutter-version: ${{ case(matrix.sdk == 'min', '3.3.0', '') }}
-          channel: ${{ case(matrix.sdk == 'min', '', matrix.channel) }}
+          channel: ${{ case(matrix.sdk == 'min', '', matrix.sdk) }}
       - run: |
           echo "TARGET_DART_SDK=$TARGET_DART_SDK" >> $GITHUB_ENV
         env:
