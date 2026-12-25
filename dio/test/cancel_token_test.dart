@@ -114,6 +114,52 @@ void main() {
       expect(walkThroughHandlers, isFalse);
     });
 
+    test(
+      'caller cancellation survives request interceptor token replacement',
+      () async {
+        final client = MockHttpClient();
+        final callerToken = CancelToken();
+        final replacementToken = CancelToken();
+        final encodingStarted = Completer<void>();
+        final encoded = Completer<List<int>>();
+        final dio = Dio()
+          ..httpClientAdapter = IOHttpClientAdapter(
+            createHttpClient: () => client,
+          )
+          ..interceptors.add(
+            InterceptorsWrapper(
+              onRequest: (options, handler) {
+                handler.next(options.copyWith(cancelToken: replacementToken));
+              },
+            ),
+          );
+        addTearDown(() => dio.close(force: true));
+
+        final cancelled = expectLater(
+          dio.post<void>(
+            'https://example.com',
+            data: 'payload',
+            cancelToken: callerToken,
+            options: Options(
+              requestEncoder: (_, __) {
+                encodingStarted.complete();
+                return encoded.future;
+              },
+            ),
+          ),
+          throwsDioException(DioExceptionType.cancel),
+        );
+
+        await encodingStarted.future;
+        callerToken.cancel();
+        await cancelled;
+        encoded.complete([1]);
+        await Future<void>.delayed(Duration.zero);
+
+        verifyNever(client.openUrl(any, any));
+      },
+    );
+
     test('cancelling during request encoding prevents dispatch', () async {
       final client = MockHttpClient();
       final token = CancelToken();
