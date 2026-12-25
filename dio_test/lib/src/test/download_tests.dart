@@ -8,6 +8,16 @@ import 'package:test/test.dart';
 
 import '../../util.dart';
 
+// Cancellation can reach the caller before the pending write, close and
+// deletion finish. Wait for the file, not a fixed amount of runner time.
+Future<void> _expectDeleted(File file) async {
+  final elapsed = Stopwatch()..start();
+  while (await file.exists() && elapsed.elapsed < const Duration(seconds: 2)) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  expect(file.existsSync(), isFalse, reason: file.path);
+}
+
 void downloadTests(
   Dio Function(String baseUrl) create,
 ) {
@@ -103,8 +113,7 @@ void downloadTests(
           ),
         );
 
-        await Future.delayed(const Duration(milliseconds: 250), () {});
-        expect(File(path).existsSync(), false);
+        await _expectDeleted(File(path));
       });
 
       test('cancels streamed response mid request', () async {
@@ -152,8 +161,7 @@ void downloadTests(
           ),
         );
 
-        await Future.delayed(const Duration(milliseconds: 250), () {});
-        expect(File(path).existsSync(), false);
+        await _expectDeleted(File(path));
       });
 
       test('does not change the response type', () async {
@@ -309,8 +317,7 @@ void downloadTests(
           ),
         );
 
-        await Future.delayed(const Duration(milliseconds: 100));
-        expect(f.existsSync(), isFalse);
+        await _expectDeleted(f);
       });
 
       test('delete on cancel', () async {
@@ -334,8 +341,7 @@ void downloadTests(
           ),
         );
 
-        await Future.delayed(const Duration(milliseconds: 100));
-        expect(f.existsSync(), isFalse);
+        await _expectDeleted(f);
       });
 
       test('cancel download mid stream', () async {
@@ -365,8 +371,7 @@ void downloadTests(
           ),
         );
 
-        await Future.delayed(const Duration(milliseconds: 100));
-        expect(f.existsSync(), isFalse);
+        await _expectDeleted(f);
       });
 
       test('`savePath` types', () async {
