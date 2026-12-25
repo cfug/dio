@@ -56,11 +56,9 @@ jobs:
         run: |
           mkcert -install
           mkcert -cert-file '/tmp/cert.pem' -key-file '/tmp/key.pem' httpbun.local
-          echo '127.0.0.1 httpbun.local' | sudo tee --append /etc/hosts
           docker run \
             --name httpbun \
             --detach \
-            --publish 443:443 \
             --volume /tmp:/tmp:ro \
             --env HTTPBUN_TLS_CERT=/tmp/cert.pem \
             --env HTTPBUN_TLS_KEY=/tmp/key.pem \
@@ -69,9 +67,12 @@ jobs:
           docker run \
             --name httpbun-http \
             --detach \
-            --publish 80:80 \
+            --network container:httpbun \
             --pull always \
             sharat87/httpbun
+          # Both listeners share the bridge address without claiming runner ports.
+          ip=$(docker inspect --format '{{.NetworkSettings.Networks.bridge.IPAddress}}' httpbun)
+          echo "$ip httpbun.local" | sudo tee --append /etc/hosts
           sleep 1
           curl --fail --silent --show-error https://httpbun.local/any
           curl --fail --silent --show-error http://httpbun.local/any
