@@ -1513,6 +1513,64 @@ void main() {
       );
     }
 
+    for (final type in [
+      InterceptorResultType.next,
+      InterceptorResultType.rejectCallFollowing,
+      InterceptorResultType.reject,
+    ]) {
+      test(
+        'cancellation replaced by a custom exception (${type.name})',
+        () async {
+          final error = _MyApiException('cancelled');
+          final received = <DioException>[];
+          final cancelToken = CancelToken();
+          final dio = Dio()
+            ..options.baseUrl = MockAdapter.mockBase
+            ..httpClientAdapter = MockAdapter()
+            ..interceptors.addAll([
+              InterceptorsWrapper(
+                onError: (err, handler) {
+                  if (err.type != DioExceptionType.cancel) {
+                    handler.next(err);
+                    return;
+                  }
+                  final custom = DioException.custom(
+                    error,
+                    requestOptions: err.requestOptions,
+                  );
+                  if (type == InterceptorResultType.next) {
+                    handler.next(custom);
+                  } else {
+                    handler.reject(
+                      custom,
+                      type == InterceptorResultType.rejectCallFollowing,
+                    );
+                  }
+                },
+              ),
+              InterceptorsWrapper(
+                onError: (err, handler) {
+                  received.add(err);
+                  handler.next(err);
+                },
+              ),
+              // The exception has to survive more than one interceptor.
+              InterceptorsWrapper(),
+            ]);
+          final request = dio.get('/test-auth', cancelToken: cancelToken);
+          Future<void>.delayed(
+            const Duration(milliseconds: 50),
+            cancelToken.cancel,
+          );
+          await expectLater(request, throwsA(same(error)));
+          expect(
+            received.map((e) => e.error),
+            type == InterceptorResultType.reject ? isEmpty : [same(error)],
+          );
+        },
+      );
+    }
+
     test(
       'throw DioException.custom directly from interceptor propagates inner type',
       () async {

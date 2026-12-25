@@ -515,6 +515,14 @@ abstract class DioMixin implements Dio {
         }
         if (state.type == InterceptorResultType.next ||
             state.type == InterceptorResultType.rejectCallFollowing) {
+          // The token has already been cancelled, so listening to it again
+          // would replace the custom exception with the cancellation.
+          final data = state.data;
+          if (data is DioException &&
+              data.isCustom &&
+              (requestOptions.cancelToken?.isCancelled ?? false)) {
+            return handleError();
+          }
           return listenCancelForAsyncTask(
             requestOptions.cancelToken,
             Future(handleError),
