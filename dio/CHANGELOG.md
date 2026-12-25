@@ -9,6 +9,8 @@ See the [Migration Guide][] for the complete breaking changes list.**
   `#fragment` in `path`, which put the query text inside the fragment so the
   server never received it as a query string. The query is now inserted
   before the fragment, per RFC 3986 §3.
+- Run certificate pinning and TLS exception tests against local HTTPS servers
+  instead of relying on badssl.com availability.
 
 ## 5.11.1
 
