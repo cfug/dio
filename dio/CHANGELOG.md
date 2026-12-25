@@ -5,6 +5,9 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
+- Fix the `queryParameters` doc of `BaseOptions` and `RequestOptions`,
+  which said list values default to `ListFormat.multiCompatible`.
+  They are encoded with `listFormat`, which defaults to `ListFormat.multi`.
 - Run certificate pinning and TLS exception tests against local HTTPS servers
   instead of relying on badssl.com availability.
 
