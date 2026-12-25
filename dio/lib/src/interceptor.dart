@@ -157,6 +157,8 @@ class RequestInterceptorHandler extends _BaseHandler {
   /// rather than `on DioException catch (e) { final inner = e.error; ... }`.
   /// See [DioException.custom] for details.
   ///
+  /// [callFollowingErrorInterceptor] has the same effect as in [reject].
+  ///
   /// Resolves https://github.com/cfug/dio/issues/1950.
   void rejectCustom(
     Object error,
@@ -287,9 +289,13 @@ class ErrorInterceptorHandler extends _BaseHandler {
   /// See [RequestInterceptorHandler.rejectCustom].
   void rejectCustom(
     Object error,
-    RequestOptions requestOptions,
-  ) {
-    reject(DioException.custom(error, requestOptions: requestOptions));
+    RequestOptions requestOptions, [
+    bool callFollowingErrorInterceptor = false,
+  ]) {
+    reject(
+      DioException.custom(error, requestOptions: requestOptions),
+      callFollowingErrorInterceptor,
+    );
   }
 }
 

@@ -1447,22 +1447,71 @@ void main() {
           ..interceptors.add(
             InterceptorsWrapper(
               onError: (err, handler) {
-                handler.rejectCustom(
-                  _MyApiException('server-down'),
-                  err.requestOptions,
-                );
+                if (err.response?.statusCode == 401) {
+                  handler.rejectCustom(
+                    _MyApiException('unauthorized'),
+                    err.requestOptions,
+                  );
+                  return;
+                }
+                handler.next(err);
               },
             ),
           );
-        // /404/ is a 404 in the mock adapter -> triggers onError.
+        // The default `validateStatus` rejects the 401 from /test-auth and the
+        // 404 from /404/, so both reach `onError` and not `onResponse`.
+        await expectLater(
+          dio.get('/test-auth'),
+          throwsA(
+            isA<_MyApiException>()
+                .having((e) => e.code, 'code', 'unauthorized'),
+          ),
+        );
         await expectLater(
           dio.get('/404/'),
           throwsA(
-            isA<_MyApiException>().having((e) => e.code, 'code', 'server-down'),
+            isA<DioException>()
+                .having((e) => e.response?.statusCode, 'statusCode', 404),
           ),
         );
       },
     );
+
+    for (final callFollowing in [false, true]) {
+      test(
+        'handler.rejectCustom from onError with '
+        'callFollowingErrorInterceptor: $callFollowing',
+        () async {
+          final error = _MyApiException('server-down');
+          final received = <DioException>[];
+          final dio = Dio()
+            ..options.baseUrl = MockAdapter.mockBase
+            ..httpClientAdapter = MockAdapter()
+            ..interceptors.addAll([
+              InterceptorsWrapper(
+                onError: (err, handler) {
+                  handler.rejectCustom(
+                    error,
+                    err.requestOptions,
+                    callFollowing,
+                  );
+                },
+              ),
+              InterceptorsWrapper(
+                onError: (err, handler) {
+                  received.add(err);
+                  handler.next(err);
+                },
+              ),
+            ]);
+          await expectLater(dio.get('/404/'), throwsA(same(error)));
+          expect(
+            received.map((e) => e.error),
+            callFollowing ? [same(error)] : isEmpty,
+          );
+        },
+      );
+    }
 
     test(
       'throw DioException.custom directly from interceptor propagates inner type',
