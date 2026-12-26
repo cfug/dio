@@ -849,7 +849,7 @@ HTTPS 证书验证（或公钥固定）是指确保端侧与服务器的 TLS 连
 
 ```dart
 void initAdapter() {
-  const String fingerprint = 'ee5ce1dfa7a53657c545c62b65802e4272878dabd65c0aadcf85783ebb0b4d5c';
+  const String fingerprint = '8deab52f11b0c14fbb23e1691adb30d6ed63c0fec5071c903b92c99fe4ad7138';
   dio.httpClientAdapter = IOHttpClientAdapter(
     validateCertificate: (cert, host, port) {
       // Check that the cert fingerprint matches the one we expect.
@@ -878,7 +878,7 @@ void initAdapter() {
 openssl s_client -servername pinning-test.badssl.com -connect pinning-test.badssl.com:443 < /dev/null 2>/dev/null \
   | openssl x509 -noout -fingerprint -sha256
 
-# SHA256 Fingerprint=EE:5C:E1:DF:A7:A5:36:57:C5:45:C6:2B:65:80:2E:42:72:87:8D:AB:D6:5C:0A:AD:CF:85:78:3E:BB:0B:4D:5C
+# SHA256 Fingerprint=8D:EA:B5:2F:11:B0:C1:4F:BB:23:E1:69:1A:DB:30:D6:ED:63:C0:FE:C5:07:1C:90:3B:92:C9:9F:E4:AD:71:38
 # (remove the formatting, keep only lower case hex characters to match the `sha256` above)
 ```
 
