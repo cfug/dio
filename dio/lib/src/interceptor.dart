@@ -169,6 +169,37 @@ class RequestInterceptorHandler extends _BaseHandler {
   }
 }
 
+/// Adds [rejectCustom] to [RequestInterceptorHandler].
+///
+/// It is not an instance method because classes using
+/// `implements RequestInterceptorHandler` would then have to add it.
+extension RequestInterceptorHandlerCustomExtension
+    on RequestInterceptorHandler {
+  /// Rejects the request with a [DioException.custom] wrapping [error] and
+  /// signals the pipeline to rethrow [error] verbatim to the caller of the
+  /// request method, preserving its runtime type.
+  ///
+  /// Use when you want callers to `on MyException catch (e)` directly,
+  /// rather than `on DioException catch (e) { final inner = e.error; ... }`.
+  /// To attach a response, a message or a stack trace, pass a
+  /// [DioException.custom] to [RequestInterceptorHandler.reject] instead.
+  ///
+  /// [callFollowingErrorInterceptor] has the same effect as in
+  /// [RequestInterceptorHandler.reject].
+  ///
+  /// Resolves https://github.com/cfug/dio/issues/1950.
+  void rejectCustom(
+    Object error,
+    RequestOptions requestOptions, [
+    bool callFollowingErrorInterceptor = false,
+  ]) {
+    reject(
+      DioException.custom(error, requestOptions: requestOptions),
+      callFollowingErrorInterceptor,
+    );
+  }
+}
+
 /// The handler for interceptors to handle after respond.
 class ResponseInterceptorHandler extends _BaseHandler {
   ResponseInterceptorHandler() : super(null);
@@ -221,6 +252,25 @@ class ResponseInterceptorHandler extends _BaseHandler {
       error.stackTrace,
     );
     _processNextInQueue?.call();
+  }
+}
+
+/// Adds [rejectCustom] to [ResponseInterceptorHandler].
+///
+/// It is not an instance method because classes using
+/// `implements ResponseInterceptorHandler` would then have to add it.
+extension ResponseInterceptorHandlerCustomExtension
+    on ResponseInterceptorHandler {
+  /// See [RequestInterceptorHandlerCustomExtension.rejectCustom].
+  void rejectCustom(
+    Object error,
+    RequestOptions requestOptions, [
+    bool callFollowingErrorInterceptor = false,
+  ]) {
+    reject(
+      DioException.custom(error, requestOptions: requestOptions),
+      callFollowingErrorInterceptor,
+    );
   }
 }
 
@@ -277,6 +327,24 @@ class ErrorInterceptorHandler extends _BaseHandler {
       error.stackTrace,
     );
     _processNextInQueue?.call();
+  }
+}
+
+/// Adds [rejectCustom] to [ErrorInterceptorHandler].
+///
+/// It is not an instance method because classes using
+/// `implements ErrorInterceptorHandler` would then have to add it.
+extension ErrorInterceptorHandlerCustomExtension on ErrorInterceptorHandler {
+  /// See [RequestInterceptorHandlerCustomExtension.rejectCustom].
+  void rejectCustom(
+    Object error,
+    RequestOptions requestOptions, [
+    bool callFollowingErrorInterceptor = false,
+  ]) {
+    reject(
+      DioException.custom(error, requestOptions: requestOptions),
+      callFollowingErrorInterceptor,
+    );
   }
 }
 

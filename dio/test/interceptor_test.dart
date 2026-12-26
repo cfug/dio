@@ -18,6 +18,15 @@ class MyInterceptor extends Interceptor {
   }
 }
 
+class _MyApiException implements Exception {
+  _MyApiException(this.code);
+
+  final String code;
+
+  @override
+  String toString() => '_MyApiException($code)';
+}
+
 void main() {
   const duplicateCompletionMessage = 'The `handler` has already been called, '
       'make sure each handler gets called only once.';
@@ -1440,6 +1449,447 @@ void main() {
     });
   });
 
+  group('Custom exception unwrapping (#1950)', () {
+    test(
+      'handler.rejectCustom from onError propagates inner type',
+      () async {
+        final dio = Dio()
+          ..options.baseUrl = MockAdapter.mockBase
+          ..httpClientAdapter = MockAdapter()
+          ..interceptors.add(
+            InterceptorsWrapper(
+              onError: (err, handler) {
+                if (err.response?.statusCode == 401) {
+                  handler.rejectCustom(
+                    _MyApiException('unauthorized'),
+                    err.requestOptions,
+                  );
+                  return;
+                }
+                handler.next(err);
+              },
+            ),
+          );
+        // The default `validateStatus` rejects the 401 from /test-auth and the
+        // 404 from /404/, so both reach `onError` and not `onResponse`.
+        await expectLater(
+          dio.get('/test-auth'),
+          throwsA(
+            isA<_MyApiException>()
+                .having((e) => e.code, 'code', 'unauthorized'),
+          ),
+        );
+        await expectLater(
+          dio.get('/404/'),
+          throwsA(
+            isA<DioException>()
+                .having((e) => e.response?.statusCode, 'statusCode', 404),
+          ),
+        );
+      },
+    );
+
+    for (final stage in ['onRequest', 'onResponse', 'onError']) {
+      for (final callFollowing in [false, true]) {
+        test(
+          'handler.rejectCustom from $stage with '
+          'callFollowingErrorInterceptor: $callFollowing',
+          () async {
+            final error = _MyApiException(stage);
+            final received = <DioException>[];
+            final dio = Dio()
+              ..options.baseUrl = MockAdapter.mockBase
+              ..httpClientAdapter = MockAdapter()
+              ..interceptors.addAll([
+                InterceptorsWrapper(
+                  onRequest: stage != 'onRequest'
+                      ? null
+                      : (options, handler) => handler.rejectCustom(
+                            error,
+                            options,
+                            callFollowing,
+                          ),
+                  onResponse: stage != 'onResponse'
+                      ? null
+                      : (response, handler) => handler.rejectCustom(
+                            error,
+                            response.requestOptions,
+                            callFollowing,
+                          ),
+                  onError: stage != 'onError'
+                      ? null
+                      : (err, handler) => handler.rejectCustom(
+                            error,
+                            err.requestOptions,
+                            callFollowing,
+                          ),
+                ),
+                InterceptorsWrapper(
+                  onError: (err, handler) {
+                    received.add(err);
+                    handler.next(err);
+                  },
+                ),
+              ]);
+            await expectLater(
+              dio.get(stage == 'onError' ? '/404/' : '/test'),
+              throwsA(same(error)),
+            );
+            expect(
+              received.map((e) => e.error),
+              callFollowing ? [same(error)] : isEmpty,
+            );
+          },
+        );
+      }
+    }
+
+    for (final type in [
+      InterceptorResultType.next,
+      InterceptorResultType.rejectCallFollowing,
+      InterceptorResultType.reject,
+    ]) {
+      test(
+        'cancellation replaced by a custom exception (${type.name})',
+        () async {
+          final error = _MyApiException('cancelled');
+          final received = <DioException>[];
+          final cancelToken = CancelToken();
+          final dio = Dio()
+            ..options.baseUrl = MockAdapter.mockBase
+            ..httpClientAdapter = MockAdapter()
+            ..interceptors.addAll([
+              InterceptorsWrapper(
+                onError: (err, handler) {
+                  if (err.type != DioExceptionType.cancel) {
+                    handler.next(err);
+                    return;
+                  }
+                  final custom = DioException.custom(
+                    error,
+                    requestOptions: err.requestOptions,
+                  );
+                  if (type == InterceptorResultType.next) {
+                    handler.next(custom);
+                  } else {
+                    handler.reject(
+                      custom,
+                      type == InterceptorResultType.rejectCallFollowing,
+                    );
+                  }
+                },
+              ),
+              InterceptorsWrapper(
+                onError: (err, handler) {
+                  received.add(err);
+                  handler.next(err);
+                },
+              ),
+              // The exception has to survive more than one interceptor.
+              InterceptorsWrapper(),
+            ]);
+          final request = dio.get('/test-auth', cancelToken: cancelToken);
+          Future<void>.delayed(
+            const Duration(milliseconds: 50),
+            cancelToken.cancel,
+          );
+          await expectLater(request, throwsA(same(error)));
+          expect(
+            received.map((e) => e.error),
+            type == InterceptorResultType.reject ? isEmpty : [same(error)],
+          );
+        },
+      );
+    }
+
+    test(
+      'throw DioException.custom directly from interceptor propagates inner type',
+      () async {
+        final dio = Dio()
+          ..options.baseUrl = MockAdapter.mockBase
+          ..httpClientAdapter = MockAdapter()
+          ..interceptors.add(
+            InterceptorsWrapper(
+              // ignore: void_checks
+              onResponse: (response, handler) {
+                throw DioException.custom(
+                  _MyApiException('thrown-direct'),
+                  requestOptions: response.requestOptions,
+                );
+              },
+            ),
+          );
+        await expectLater(
+          dio.get('/test'),
+          throwsA(
+            isA<_MyApiException>()
+                .having((e) => e.code, 'code', 'thrown-direct'),
+          ),
+        );
+      },
+    );
+
+    test(
+      'async throw DioException.custom propagates inner type',
+      () async {
+        final dio = Dio()
+          ..options.baseUrl = MockAdapter.mockBase
+          ..httpClientAdapter = MockAdapter()
+          ..interceptors.add(
+            InterceptorsWrapper(
+              // ignore: void_checks
+              onResponse: (response, handler) async {
+                // Throws without ever calling the handler. The pipeline
+                // observes the returned Future and passes the exception on.
+                await Future<void>.value();
+                throw DioException.custom(
+                  _MyApiException('async-thrown'),
+                  requestOptions: response.requestOptions,
+                );
+              },
+            ),
+          );
+        await expectLater(
+          dio.get('/test'),
+          throwsA(
+            isA<_MyApiException>()
+                .having((e) => e.code, 'code', 'async-thrown'),
+          ),
+        );
+      },
+    );
+
+    test(
+      'unmarked DioException(error: customEx) still wraps (regression sentinel)',
+      () async {
+        final dio = Dio()
+          ..options.baseUrl = MockAdapter.mockBase
+          ..httpClientAdapter = MockAdapter()
+          ..interceptors.add(
+            InterceptorsWrapper(
+              onResponse: (response, handler) {
+                handler.reject(
+                  DioException(
+                    requestOptions: response.requestOptions,
+                    error: _MyApiException('wrapped'),
+                  ),
+                );
+              },
+            ),
+          );
+        await expectLater(
+          dio.get('/test'),
+          throwsA(
+            isA<DioException>()
+                .having((e) => e.error, 'error', isA<_MyApiException>())
+                .having((e) => e.isCustom, 'isCustom', isFalse),
+          ),
+        );
+      },
+    );
+
+    test(
+      'copyWith preserves isCustom through onError chain',
+      () async {
+        final error = _MyApiException('original');
+        final received = <DioException>[];
+        final dio = Dio()
+          ..options.baseUrl = MockAdapter.mockBase
+          ..httpClientAdapter = MockAdapter()
+          ..interceptors.addAll([
+            InterceptorsWrapper(
+              onResponse: (response, handler) {
+                handler.rejectCustom(
+                  error,
+                  response.requestOptions,
+                  true, // callFollowingErrorInterceptor
+                );
+              },
+              onError: (err, handler) {
+                // Downstream interceptor enriches but must preserve marker.
+                handler.next(err.copyWith(message: 'enriched'));
+              },
+            ),
+            QueuedInterceptorsWrapper(
+              onError: (err, handler) {
+                handler.next(
+                  err.copyWith(type: DioExceptionType.badResponse),
+                );
+              },
+            ),
+            InterceptorsWrapper(
+              onError: (err, handler) {
+                received.add(err);
+                handler.next(err);
+              },
+            ),
+          ]);
+        await expectLater(dio.get('/test'), throwsA(same(error)));
+        expect(received.single.isCustom, isTrue);
+        expect(received.single.error, same(error));
+        expect(received.single.message, 'enriched');
+        expect(received.single.type, DioExceptionType.badResponse);
+      },
+    );
+
+    test('subclasses overriding copyWith keep their own type', () async {
+      final dio = Dio()
+        ..options.baseUrl = MockAdapter.mockBase
+        ..httpClientAdapter = MockAdapter()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onResponse: (response, handler) {
+              handler.reject(
+                _OverridesCopyWithException(
+                  requestOptions: response.requestOptions,
+                  error: _MyApiException('wrapped'),
+                ),
+                true,
+              );
+            },
+            onError: (err, handler) {
+              handler.next(err.copyWith(message: 'enriched'));
+            },
+          ),
+        );
+      await expectLater(
+        dio.get('/test'),
+        throwsA(
+          isA<_OverridesCopyWithException>()
+              .having((e) => e.isCustom, 'isCustom', isFalse)
+              .having((e) => e.error, 'error', isA<_MyApiException>())
+              .having((e) => e.message, 'message', 'enriched'),
+        ),
+      );
+    });
+
+    test('classes implementing the handlers support rejectCustom', () {
+      final fake = _ImplementsHandlers();
+      final RequestInterceptorHandler requestHandler = fake;
+      final ResponseInterceptorHandler responseHandler = fake;
+      final ErrorInterceptorHandler errorHandler = fake;
+      final options = RequestOptions();
+      requestHandler.rejectCustom('request', options, true);
+      responseHandler.rejectCustom('response', options);
+      errorHandler.rejectCustom('error', options, true);
+      expect(
+        fake.rejected.map((e) => e.error),
+        ['request', 'response', 'error'],
+      );
+      expect(fake.rejected.map((e) => e.isCustom), everyElement(isTrue));
+      expect(fake.callFollowing, [true, false, true]);
+    });
+
+    test('classes implementing DioException are not unwrapped', () async {
+      final error = _ImplementsDioException(_MyApiException('wrapped'));
+      final dio = Dio()
+        ..options.baseUrl = MockAdapter.mockBase
+        ..httpClientAdapter = MockAdapter()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onResponse: (response, handler) => handler.reject(error, true),
+          ),
+        );
+      await expectLater(dio.get('/test'), throwsA(same(error)));
+      expect(error.isCustom, isFalse);
+    });
+
+    test('rejectCustom works inside QueuedInterceptor', () async {
+      final dio = Dio()
+        ..options.baseUrl = MockAdapter.mockBase
+        ..httpClientAdapter = MockAdapter()
+        ..interceptors.add(
+          QueuedInterceptorsWrapper(
+            onResponse: (response, handler) {
+              handler.rejectCustom(
+                _MyApiException('queued'),
+                response.requestOptions,
+              );
+            },
+          ),
+        );
+      await expectLater(
+        dio.get('/test'),
+        throwsA(
+          isA<_MyApiException>().having((e) => e.code, 'code', 'queued'),
+        ),
+      );
+    });
+
+    test('DioException.custom factory keeps every argument', () {
+      final error = _MyApiException('x');
+      final requestOptions = RequestOptions();
+      final response = Response<dynamic>(requestOptions: requestOptions);
+      final stackTrace = StackTrace.current;
+      final ex = DioException.custom(
+        error,
+        requestOptions: requestOptions,
+        response: response,
+        message: 'message',
+        stackTrace: stackTrace,
+      );
+      expect(ex.isCustom, isTrue);
+      expect(ex.type, DioExceptionType.unknown);
+      expect(ex.error, same(error));
+      expect(ex.requestOptions, same(requestOptions));
+      expect(ex.response, same(response));
+      expect(ex.message, 'message');
+      expect(ex.stackTrace, same(stackTrace));
+    });
+
+    test('the caller receives the stack trace of the exception', () async {
+      final dio = Dio()
+        ..options.baseUrl = MockAdapter.mockBase
+        ..httpClientAdapter = MockAdapter()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) => handler.reject(
+              DioException.custom(
+                _MyApiException('traced'),
+                requestOptions: options,
+                stackTrace: StackTrace.fromString('original stack trace'),
+              ),
+            ),
+          ),
+        );
+      StackTrace? received;
+      try {
+        await dio.get('/test');
+      } on _MyApiException catch (_, stackTrace) {
+        received = stackTrace;
+      }
+      expect(received.toString(), contains('original stack trace'));
+    });
+
+    test('requests sent by an interceptor are unwrapped too', () async {
+      final error = _MyApiException('unauthorized');
+      final caught = <Object>[];
+      final dio = Dio()
+        ..options.baseUrl = MockAdapter.mockBase
+        ..httpClientAdapter = MockAdapter();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) async {
+            if (options.path == '/test-auth') {
+              handler.next(options);
+              return;
+            }
+            try {
+              handler.resolve(await dio.get('/test-auth'));
+            } on _MyApiException catch (e) {
+              caught.add(e);
+              handler.rejectCustom(e, options);
+            }
+          },
+          onError: (err, handler) =>
+              handler.rejectCustom(error, err.requestOptions),
+        ),
+      );
+      await expectLater(dio.get('/test'), throwsA(same(error)));
+      expect(caught, [same(error)]);
+    });
+  });
+
   test('Size of Interceptors', () {
     final interceptors1 = Dio().interceptors;
     expect(interceptors1.length, equals(1));
@@ -1741,5 +2191,112 @@ class _AsyncImplementsInterceptor implements Interceptor {
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
     handler.next(err);
+  }
+}
+
+/// Overrides [copyWith] with the signature it had before
+/// https://github.com/cfug/dio/issues/1950.
+///
+/// Adding a parameter to [DioException.copyWith] makes this class an invalid
+/// override, which stops this file from compiling.
+class _OverridesCopyWithException extends DioException {
+  _OverridesCopyWithException({
+    required super.requestOptions,
+    super.error,
+    super.message,
+  });
+
+  @override
+  DioException copyWith({
+    RequestOptions? requestOptions,
+    Response? response,
+    DioExceptionType? type,
+    Object? error,
+    StackTrace? stackTrace,
+    String? message,
+  }) {
+    return _OverridesCopyWithException(
+      requestOptions: requestOptions ?? this.requestOptions,
+      error: error ?? this.error,
+      message: message ?? this.message,
+    );
+  }
+}
+
+/// A class that **implements** [DioException] rather than extending it, with
+/// the members it had before https://github.com/cfug/dio/issues/1950.
+///
+/// Adding a public member to [DioException] stops this file from compiling,
+/// and reading a private one from the pipeline throws a [NoSuchMethodError].
+class _ImplementsDioException implements DioException {
+  _ImplementsDioException(this.error);
+
+  @override
+  final Object? error;
+
+  @override
+  RequestOptions get requestOptions => RequestOptions();
+
+  @override
+  Response? get response => null;
+
+  @override
+  DioExceptionType get type => DioExceptionType.unknown;
+
+  @override
+  StackTrace get stackTrace => StackTrace.empty;
+
+  @override
+  String? get message => null;
+
+  @override
+  DioExceptionReadableStringBuilder? stringBuilder;
+
+  @override
+  DioException copyWith({
+    RequestOptions? requestOptions,
+    Response? response,
+    DioExceptionType? type,
+    Object? error,
+    StackTrace? stackTrace,
+    String? message,
+  }) {
+    return _ImplementsDioException(error ?? this.error);
+  }
+}
+
+/// A class that **implements** the interceptor handlers, as handwritten test
+/// fakes do. A new member on any of them stops this file from compiling.
+class _ImplementsHandlers
+    implements
+        RequestInterceptorHandler,
+        ResponseInterceptorHandler,
+        ErrorInterceptorHandler {
+  final rejected = <DioException>[];
+  final callFollowing = <bool>[];
+
+  @override
+  Future<InterceptorState> get future => throw UnimplementedError();
+
+  @override
+  bool get isCompleted => rejected.isNotEmpty;
+
+  @override
+  void next(Object data) => throw UnimplementedError();
+
+  @override
+  void resolve(
+    Response response, [
+    bool callFollowingResponseInterceptor = false,
+  ]) =>
+      throw UnimplementedError();
+
+  @override
+  void reject(
+    DioException error, [
+    bool callFollowingErrorInterceptor = false,
+  ]) {
+    rejected.add(error);
+    callFollowing.add(callFollowingErrorInterceptor);
   }
 }

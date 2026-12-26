@@ -7,6 +7,215 @@ import 'package:dio_test/util.dart';
 import 'package:test/test.dart';
 
 void main() {
+  group('ResponseType.stream consumer cancellation', () {
+    test('first cancels the adapter response stream', () async {
+      var cancelCount = 0;
+      final source = StreamController<Uint8List>(
+        onCancel: () => cancelCount++,
+      );
+      final cancelToken = CancelToken();
+      final dio = Dio()
+        ..httpClientAdapter =
+            _StreamingAdapter(ResponseBody(source.stream, 200));
+      addTearDown(() async {
+        cancelToken.cancel();
+        await Future<void>.delayed(Duration.zero);
+        await source.close();
+        dio.close();
+      });
+
+      final response = await dio.get<ResponseBody>(
+        'https://example.test/stream',
+        options: Options(responseType: ResponseType.stream),
+        cancelToken: cancelToken,
+      );
+      final first = response.data!.stream.first;
+      source.add(Uint8List.fromList([1]));
+
+      expect(await first, [1]);
+      expect(source.hasListener, isFalse);
+      expect(cancelCount, 1);
+    });
+
+    for (final pauseBeforeCancel in [false, true]) {
+      test(
+          'cancel releases the response${pauseBeforeCancel ? ' while paused' : ''}',
+          () async {
+        final source = StreamController<Uint8List>();
+        var closeCount = 0;
+        final progress = <int>[];
+        final cancelToken = CancelToken();
+        final dio = Dio()
+          ..httpClientAdapter = _StreamingAdapter(
+            ResponseBody(source.stream, 200, onClose: () => closeCount++),
+          );
+        addTearDown(() async {
+          cancelToken.cancel();
+          await Future<void>.delayed(Duration.zero);
+          await source.close();
+          dio.close();
+        });
+
+        final response = await dio.get<ResponseBody>(
+          'https://example.test/stream',
+          options: Options(
+            responseType: ResponseType.stream,
+            receiveTimeout: const Duration(milliseconds: 30),
+          ),
+          cancelToken: cancelToken,
+          onReceiveProgress: (count, _) => progress.add(count),
+        );
+        final subscription = response.data!.stream.listen((_) {});
+        source.add(Uint8List.fromList([1]));
+        await Future<void>.delayed(Duration.zero);
+        if (pauseBeforeCancel) {
+          subscription.pause();
+          expect(source.isPaused, isTrue);
+        }
+
+        await subscription.cancel();
+        expect(source.hasListener, isFalse);
+        expect(closeCount, 1);
+
+        source.add(Uint8List.fromList([2]));
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        expect(progress, [1]);
+        expect(closeCount, 1, reason: 'The receive timer must not fire.');
+
+        cancelToken.cancel();
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          closeCount,
+          1,
+          reason: 'Later cancellation must not close again.',
+        );
+      });
+    }
+
+    for (final type in [
+      DioExceptionType.receiveTimeout,
+      DioExceptionType.cancel,
+    ]) {
+      test('$type is delivered before adapter cleanup finishes', () async {
+        final cleanup = Completer<void>();
+        final source = StreamController<Uint8List>(
+          onCancel: () => cleanup.future,
+        );
+        final token = CancelToken();
+        final options = RequestOptions(
+          path: '/',
+          cancelToken: token,
+          receiveTimeout: type == DioExceptionType.receiveTimeout
+              ? const Duration(milliseconds: 30)
+              : null,
+        );
+        final stream =
+            handleResponseStream(options, ResponseBody(source.stream, 200));
+        try {
+          final result = stream.toList();
+          if (type == DioExceptionType.cancel) {
+            token.cancel();
+          }
+          await expectLater(
+            result.timeout(const Duration(seconds: 2)),
+            throwsA(isA<DioException>().having((e) => e.type, 'type', type)),
+          );
+          expect(source.hasListener, isFalse);
+        } finally {
+          cleanup.complete();
+          await source.close();
+        }
+      });
+    }
+
+    test('cancel waits for asynchronous adapter cleanup', () async {
+      final cleanupStarted = Completer<void>();
+      final cleanupFinished = Completer<void>();
+      final source = StreamController<Uint8List>(
+        onCancel: () {
+          cleanupStarted.complete();
+          return cleanupFinished.future;
+        },
+      );
+      final cancelToken = CancelToken();
+      final dio = Dio()
+        ..httpClientAdapter =
+            _StreamingAdapter(ResponseBody(source.stream, 200));
+      addTearDown(() async {
+        if (!cleanupFinished.isCompleted) {
+          cleanupFinished.complete();
+        }
+        cancelToken.cancel();
+        await Future<void>.delayed(Duration.zero);
+        await source.close();
+        dio.close();
+      });
+      final response = await dio.get<ResponseBody>(
+        'https://example.test/stream',
+        options: Options(responseType: ResponseType.stream),
+        cancelToken: cancelToken,
+      );
+      var cancellationCompleted = false;
+      final cancellation = response.data!.stream.listen((_) {}).cancel().then(
+            (_) => cancellationCompleted = true,
+          );
+
+      await Future<void>.delayed(Duration.zero);
+      expect(cleanupStarted.isCompleted, isTrue);
+      expect(cancellationCompleted, isFalse);
+      cleanupFinished.complete();
+      await cancellation;
+      expect(cancellationCompleted, isTrue);
+    });
+
+    for (final withError in [false, true]) {
+      test(
+          'late token cancellation after source ${withError ? 'error' : 'done'}',
+          () async {
+        var sourceCancelCount = 0;
+        var closeCount = 0;
+        final source = StreamController<Uint8List>(
+          onCancel: () => sourceCancelCount++,
+        );
+        final cancelToken = CancelToken();
+        final dio = Dio()
+          ..httpClientAdapter = _StreamingAdapter(
+            ResponseBody(source.stream, 200, onClose: () => closeCount++),
+          );
+        addTearDown(() async {
+          await source.close();
+          dio.close();
+        });
+        final response = await dio.get<ResponseBody>(
+          'https://example.test/stream',
+          options: Options(responseType: ResponseType.stream),
+          cancelToken: cancelToken,
+        );
+        final received = response.data!.stream.toList();
+        if (withError) {
+          source.addError(StateError('response failed'));
+          await expectLater(received, throwsA(isA<StateError>()));
+        } else {
+          source.add(Uint8List.fromList([1]));
+          source.close();
+          expect(
+            await received,
+            [
+              Uint8List.fromList([1]),
+            ],
+          );
+        }
+
+        expect(sourceCancelCount, 1);
+        expect(closeCount, 0);
+        cancelToken.cancel();
+        await Future<void>.delayed(Duration.zero);
+        expect(sourceCancelCount, 1);
+        expect(closeCount, 0);
+      });
+    }
+  });
+
   group(handleResponseStream, () {
     late StreamController<Uint8List> source;
 
@@ -344,6 +553,131 @@ void main() {
       await observableSource.close();
     });
 
+    test('does not receive-timeout while an `await for` body awaits', () async {
+      final stream = handleResponseStream(
+        RequestOptions(
+          receiveTimeout: const Duration(milliseconds: 50),
+        ),
+        ResponseBody(source.stream, 200),
+      );
+
+      final received = <int>[];
+      final consume = () async {
+        await for (final chunk in stream) {
+          // `await for` pauses the stream while its body awaits.
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          received.addAll(chunk);
+        }
+      }();
+
+      source.add(Uint8List.fromList([1]));
+      source.add(Uint8List.fromList([2]));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      source.add(Uint8List.fromList([3]));
+      source.close();
+
+      await consume;
+      expect(received, [1, 2, 3]);
+    });
+
+    test('restarts the receive-timeout watch once the consumer resumes',
+        () async {
+      var closeCount = 0;
+      final stream = handleResponseStream(
+        RequestOptions(
+          receiveTimeout: const Duration(milliseconds: 50),
+        ),
+        ResponseBody(source.stream, 200, onClose: () => closeCount++),
+      );
+
+      final received = <int>[];
+      final errors = <Object>[];
+      final done = Completer<void>();
+      late StreamSubscription<List<int>> downstream;
+      downstream = stream.listen(
+        received.addAll,
+        onError: errors.add,
+        onDone: done.complete,
+      );
+
+      source.add(Uint8List.fromList([1]));
+      await Future<void>.delayed(Duration.zero);
+      downstream.pause();
+      expect(source.isPaused, isTrue);
+      // Stay paused for far longer than the receive timeout.
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(errors, isEmpty);
+      expect(
+        closeCount,
+        0,
+        reason: 'A paused consumer is not a stalled source.',
+      );
+
+      downstream.resume();
+      // The source stays silent, so the restarted watch must fire.
+      await done.future.timeout(const Duration(seconds: 5));
+      expect(errors, [matchesDioException(DioExceptionType.receiveTimeout)]);
+      expect(received, [1]);
+      expect(closeCount, 1);
+      expect(source.hasListener, isFalse);
+    });
+
+    test('does not close a completed response afterwards', () async {
+      var closeCount = 0;
+      final cancelToken = CancelToken();
+      final stream = handleResponseStream(
+        RequestOptions(
+          receiveTimeout: const Duration(milliseconds: 50),
+          cancelToken: cancelToken,
+        ),
+        ResponseBody(source.stream, 200, onClose: () => closeCount++),
+      );
+
+      final received = <int>[];
+      final done = Completer<void>();
+      stream.listen(received.addAll, onDone: done.complete);
+
+      source.add(Uint8List.fromList([1]));
+      source.close();
+      await done.future;
+      expect(received, [1]);
+
+      // The subscription is cancelled implicitly after done, and the request
+      // can be cancelled afterwards. Both have nothing left to release.
+      cancelToken.cancel();
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(closeCount, 0);
+    });
+
+    test('releases the source when the consumer cancels while paused',
+        () async {
+      final cancelToken = CancelToken();
+      var closeCount = 0;
+      final stream = handleResponseStream(
+        RequestOptions(
+          receiveTimeout: const Duration(milliseconds: 50),
+          cancelToken: cancelToken,
+        ),
+        ResponseBody(source.stream, 200, onClose: () => closeCount++),
+      );
+
+      final consume = () async {
+        // `break` cancels the subscription while `await for` keeps it paused.
+        await for (final _ in stream) {
+          break;
+        }
+      }();
+      source.add(Uint8List.fromList([1]));
+
+      await consume;
+      expect(source.hasListener, isFalse);
+      expect(closeCount, 1);
+      // A later cancellation of the request has nothing left to release.
+      cancelToken.cancel();
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(closeCount, 1);
+    });
+
     test('does not buffer an unbounded source when the consumer pauses',
         () async {
       // Model a socket-like source with an explicit production loop that
@@ -391,4 +725,21 @@ void main() {
       await source.close();
     });
   });
+}
+
+class _StreamingAdapter implements HttpClientAdapter {
+  _StreamingAdapter(this.response);
+
+  final ResponseBody response;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async =>
+      response;
+
+  @override
+  void close({bool force = false}) {}
 }
