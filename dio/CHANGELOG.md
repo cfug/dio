@@ -21,6 +21,16 @@ See the [Migration Guide][] for the complete breaking changes list.**
   instead of relying on badssl.com availability.
 - Fix `ListFormat.tsv` joining values with a literal `\t` (a backslash and a `t`)
   instead of a tab character.
+- Fix `IOHttpClientAdapter.validateCertificate` running only after the request had been sent.
+  When the adapter uses the default `HttpClient` as is (no `createHttpClient`, `onHttpClientCreate`, or `HttpOverrides`),
+  each new direct HTTPS connection is now checked after the TLS handshake and before any request data is written,
+  so a rejected certificate no longer receives the request.
+  This check receives the connection's host and port, which for a followed redirect are those of the redirect target.
+  The callback still runs for every response, which remains the only check in other setups and through a proxy,
+  so the first request on a new connection is checked twice.
+  If you copied the previous README example, which passed `createHttpClient` with a `badCertificateCallback`
+  that accepts every certificate, the request is still sent before the check.
+  Remove `createHttpClient` to check before sending. See the [Migration Guide][].
 
 ## 5.11.1
 
