@@ -550,39 +550,26 @@ abstract class DioMixin implements Dio {
       future = future.then(requestInterceptorWrapper(fun));
     }
 
-    // Dispatch and cancellation compete for a single result in the flow.
-    future = future.then((dynamic incomingState) {
-      final state = incomingState as InterceptorState;
-      if (state.type != InterceptorResultType.next) {
-        return state;
-      }
-      final options = state.data as RequestOptions;
-      final dispatch = Future(() async {
+    // The wrapper observes the caller token before dispatch updates the options.
+    future = future.then(
+      requestInterceptorWrapper((options, handler) async {
         requestOptions = options;
+        final replacementToken =
+            identical(callerCancelToken, options.cancelToken)
+                ? null
+                : options.cancelToken;
         try {
-          final response = await _dispatchRequest<T>(
-            options,
-            callerCancelToken: callerCancelToken,
+          final response = await listenCancelForAsyncTask(
+            replacementToken,
+            _dispatchRequest<T>(options, callerCancelToken: callerCancelToken),
           );
-          return InterceptorState(
-            response,
-            InterceptorResultType.resolveCallFollowing,
-          );
+          handler.resolve(response, true);
         } on DioException catch (error) {
-          Error.throwWithStackTrace(
-            InterceptorState(
-              error,
-              InterceptorResultType.rejectCallFollowing,
-            ),
-            error.stackTrace,
-          );
+          handler.reject(error, true);
         }
-      });
-      return listenCancelForAsyncTask(
-        callerCancelToken,
-        listenCancelForAsyncTask(options.cancelToken, dispatch),
-      );
-    });
+        return null;
+      }),
+    );
 
     // Add response interceptors into the request flow
     for (final interceptor in interceptors) {
@@ -628,25 +615,22 @@ abstract class DioMixin implements Dio {
     CancelToken? callerCancelToken,
   }) async {
     final cancelToken = reqOpt.cancelToken;
-    final Future<void>? cancelFuture;
+    final Future<DioException>? cancelFuture;
     if (callerCancelToken == null ||
         identical(callerCancelToken, cancelToken)) {
-      cancelFuture = cancelToken?.whenCancel.then<void>((_) {});
+      cancelFuture = cancelToken?.whenCancel;
     } else if (cancelToken == null) {
-      cancelFuture = callerCancelToken.whenCancel.then<void>((_) {});
+      cancelFuture = callerCancelToken.whenCancel;
     } else {
-      cancelFuture = Future.any<void>([
-        callerCancelToken.whenCancel.then<void>((_) {}),
-        cancelToken.whenCancel.then<void>((_) {}),
+      cancelFuture = Future.any([
+        callerCancelToken.whenCancel,
+        cancelToken.whenCancel,
       ]);
     }
     try {
       checkCancelled(callerCancelToken);
       checkCancelled(cancelToken);
-      final stream = await listenCancelForAsyncTask(
-        callerCancelToken,
-        listenCancelForAsyncTask(cancelToken, _transformData(reqOpt)),
-      );
+      final stream = await _transformData(reqOpt);
       checkCancelled(callerCancelToken);
       checkCancelled(cancelToken);
       final operation = CancelableOperation.fromFuture(
@@ -678,7 +662,11 @@ abstract class DioMixin implements Dio {
       );
       final statusOk = reqOpt.validateStatus(responseBody.statusCode);
       if (statusOk || reqOpt.receiveDataWhenStatusError == true) {
-        responseBody.stream = handleResponseStream(reqOpt, responseBody);
+        responseBody.stream = handleResponseStream(
+          reqOpt,
+          responseBody,
+          cancelFuture: cancelFuture,
+        );
 
         Object? data = await transformer.transformResponse(
           reqOpt,

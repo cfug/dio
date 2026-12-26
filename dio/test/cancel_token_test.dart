@@ -196,6 +196,59 @@ void main() {
       verifyNever(client.openUrl(any, any));
     });
 
+    for (final cancelCaller in [true, false]) {
+      test(
+        'response stream releases its source when the '
+        '${cancelCaller ? 'caller' : 'replacement'} token cancels',
+        () async {
+          final callerToken = CancelToken();
+          final replacementToken = CancelToken();
+          final source = StreamController<Uint8List>();
+          var closeCount = 0;
+          final dio = Dio()
+            ..httpClientAdapter = _ResponseAdapter(
+              ResponseBody(source.stream, 200, onClose: () => closeCount++),
+            )
+            ..interceptors.add(
+              InterceptorsWrapper(
+                onRequest: (options, handler) {
+                  handler.next(options.copyWith(cancelToken: replacementToken));
+                },
+              ),
+            );
+          addTearDown(() => dio.close(force: true));
+          addTearDown(() {
+            unawaited(source.close());
+          });
+
+          final response = await dio.get<ResponseBody>(
+            'https://example.com',
+            cancelToken: callerToken,
+            options: Options(responseType: ResponseType.stream),
+          );
+          final token = cancelCaller ? callerToken : replacementToken;
+          final otherToken = cancelCaller ? replacementToken : callerToken;
+          final chunk = Uint8List.fromList([1]);
+          source.add(chunk);
+          token.cancel('stop reading');
+          await Future<void>.delayed(Duration.zero);
+
+          expect(source.hasListener, isFalse);
+          await expectLater(
+            response.data!.stream,
+            emitsInOrder([
+              chunk,
+              emitsError(same(token.cancelError)),
+              emitsDone,
+            ]),
+          );
+          otherToken.cancel();
+          await Future<void>.delayed(Duration.zero);
+          expect(closeCount, 1);
+        },
+      );
+    }
+
     for (final decoderFails in [false, true]) {
       test(
         'cancellation wins over a late decoder ${decoderFails ? 'error' : 'result'}',
@@ -321,4 +374,18 @@ void main() {
     tags: ['gc'],
     testOn: 'vm',
   );
+}
+
+class _ResponseAdapter extends MockAdapter {
+  _ResponseAdapter(this.response);
+
+  final ResponseBody response;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async =>
+      response;
 }
