@@ -41,6 +41,7 @@ dio 是一个强大的 HTTP 网络请求库，支持全局配置、Restful API�
     * [响应数据](#响应数据)
     * [拦截器](#拦截器)
       * [完成和终止请求/响应](#完成和终止请求响应)
+        * [在拦截器中抛出自定义异常](#在拦截器中抛出自定义异常)
       * [QueuedInterceptor](#queuedinterceptor)
         * [例子](#例子)
       * [日志拦截器](#日志拦截器)
@@ -544,6 +545,41 @@ final response = await dio.get('/test');
 print(response.data); // 'fake data'
 ```
 
+##### 在拦截器中抛出自定义异常
+
+默认情况下，`dio` 会将拦截器中抛出的异常包装成 `DioException`，
+因此调用方在 `await` 处捕获到的始终是 `DioException`。
+如果你希望调用方可以直接捕获你自己的异常类型，
+可以使用 `DioException.custom(...)` 或 `handler.rejectCustom(...)`：
+
+```dart
+class UnauthorizedException implements Exception {}
+
+dio.interceptors.add(InterceptorsWrapper(
+  onError: (err, handler) {
+    // 默认的 `validateStatus` 只接受 2xx 状态码，
+    // 因此 401 响应会进入 `onError`，而不是 `onResponse`。
+    if (err.response?.statusCode == 401) {
+      handler.rejectCustom(UnauthorizedException(), err.requestOptions);
+      return;
+    }
+    handler.next(err);
+  },
+));
+
+try {
+  await dio.get('/protected');
+} on UnauthorizedException catch (_) {
+  // 可以匹配，因为请求流程在最后会抛出原始异常，而不是包装它的 `DioException`。
+}
+```
+
+拦截器通过同一个 `dio` 发起的请求（例如刷新 token 后重试）同样会抛出自定义异常，
+而不是 `DioException`。请在拦截器中捕获它，并通过 `handler.rejectCustom(...)` 继续传递。
+
+完整的参数请参考 `DioException.custom`。
+完整的示例请查看 [这里](../example_dart/lib/custom_exception_interceptor.dart)。
+
 #### QueuedInterceptor
 
 如果同时发起多个网络请求，则它们是可以同时进入`Interceptor` 的（并行的），
@@ -644,6 +680,11 @@ StackTrace? stackTrace;
 
 /// 错误信息。
 String? message;
+
+/// 请求的调用方是否会直接收到 [error] 本身，而不是当前的 `DioException`。
+/// 仅当异常由 [DioException.custom] 或 `handler.rejectCustom(...)` 创建，
+/// 或是它们的副本时，才为 `true`。
+bool get isCustom;
 ```
 
 ### DioExceptionType
