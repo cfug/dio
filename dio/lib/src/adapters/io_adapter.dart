@@ -357,17 +357,32 @@ class IOHttpClientAdapter implements HttpClientAdapter {
     final client = HttpClient()..idleTimeout = const Duration(seconds: 3);
     if (installFactory) {
       client.connectionFactory = _pinnedConnectionFactory;
+      client.findProxy = _findProxyForSupportedScheme;
     }
     // ignore: deprecated_member_use, deprecated_member_use_from_same_package
     return onHttpClientCreate?.call(client) ?? client;
+  }
+
+  /// [HttpClient.findProxyFromEnvironment], the default proxy lookup, after
+  /// rejecting URLs that are neither `http` nor `https`.
+  ///
+  /// [HttpClient] only rejects them itself when no connection factory is set,
+  /// and it reuses a pooled plain HTTP connection without calling the factory,
+  /// which would send a URL such as `wss://` unencrypted. The proxy lookup
+  /// runs for every request and redirect before the pool is consulted.
+  static String _findProxyForSupportedScheme(Uri url) {
+    if (!url.isScheme('http') && !url.isScheme('https')) {
+      throw ArgumentError("Unsupported scheme '${url.scheme}' in URI $url");
+    }
+    return HttpClient.findProxyFromEnvironment(url);
   }
 
   /// Custom connection factory that performs the TLS handshake and runs
   /// [validateCertificate] *before* yielding the socket to [HttpClient],
   /// so a rejected certificate cannot leak request bytes.
   ///
-  /// For HTTPS requests routed through a proxy, this factory cannot
-  /// pre-emption-validate: HttpClient writes its own `CONNECT` and performs
+  /// For HTTPS requests routed through a proxy, this factory cannot validate
+  /// before sending: HttpClient writes its own `CONNECT` and performs
   /// its own TLS handshake on top of the socket we return. In that case the
   /// proxy branch returns a plain socket to the proxy and validation falls
   /// back to the post-response check in [_fetch].
@@ -376,13 +391,6 @@ class IOHttpClientAdapter implements HttpClientAdapter {
     String? proxyHost,
     int? proxyPort,
   ) async {
-    // HttpClient only rejects other schemes itself when no connection factory
-    // is set. Reject them here too, before any proxy lookup, instead of
-    // sending a request for a URL such as `wss://` over a plain socket.
-    if (!url.isScheme('http') && !url.isScheme('https')) {
-      throw ArgumentError("Unsupported scheme '${url.scheme}' in URI $url");
-    }
-
     // Proxy: hand HttpClient a plain socket to the proxy and let it own the
     // CONNECT-tunnel and TLS upgrade. The post-response block in [_fetch]
     // performs validation in this path.

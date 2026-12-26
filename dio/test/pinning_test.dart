@@ -548,6 +548,69 @@ void main() {
       }
     });
 
+    group('unsupported schemes cannot reuse a pooled connection:', () {
+      // A pooled plain HTTP connection is reused without asking the
+      // connectionFactory, so a wss:// URL for the same host and port would
+      // go out unencrypted on it.
+      late HttpServer server;
+      late List<String> paths;
+      late Dio dio;
+
+      setUp(() async {
+        paths = [];
+        server = await HttpServer.bind('localhost', 0);
+        server.listen((req) async {
+          paths.add(req.uri.path);
+          await req.drain<void>();
+          if (req.uri.path == '/redirect') {
+            req.response.statusCode = HttpStatus.found;
+            req.response.headers.set(
+              HttpHeaders.locationHeader,
+              'wss://localhost:${server.port}/target',
+            );
+          }
+          await req.response.close();
+        });
+        dio = Dio()
+          ..httpClientAdapter = IOHttpClientAdapter(
+            validateCertificate: (cert, host, port) => true,
+          );
+      });
+
+      tearDown(() async {
+        dio.close(force: true);
+        await server.close(force: true);
+      });
+
+      final throwsUnsupportedScheme = throwsA(
+        isA<DioException>().having(
+          (e) => e.error,
+          'error',
+          isA<ArgumentError>(),
+        ),
+      );
+
+      test('for a request', () async {
+        await dio.get('http://localhost:${server.port}/first');
+        await expectLater(
+          dio.get(
+            'wss://localhost:${server.port}/socket',
+            options: Options(headers: {'authorization': 'Bearer SECRET'}),
+          ),
+          throwsUnsupportedScheme,
+        );
+        expect(paths, ['/first']);
+      });
+
+      test('for a redirect', () async {
+        await expectLater(
+          dio.get('http://localhost:${server.port}/redirect'),
+          throwsUnsupportedScheme,
+        );
+        expect(paths, ['/redirect']);
+      });
+    });
+
     test('plain http skips pre-emission validation', () async {
       // The pre-emission factory short-circuits non-https URLs to
       // [Socket.startConnect] without invoking the validator. The
