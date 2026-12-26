@@ -21,6 +21,12 @@ See the [Migration Guide][] for the complete breaking changes list.**
   instead of relying on badssl.com availability.
 - Fix `ListFormat.tsv` joining values with a literal `\t` (a backslash and a `t`)
   instead of a tab character.
+- Fix `receiveTimeout` firing on a healthy response while the consumer of its
+  stream is paused, for example while an `await for` body awaits. Since 5.11.1
+  the pause also paused the source, so no chunk arrived to reset the timer.
+- Release the response when the consumer of its stream cancels the subscription
+  before it completes (e.g. `break` in `await for`), and no longer close an
+  already released response again when the request is cancelled afterwards.
 - Add an opt-in way for interceptors to propagate a custom exception type to the caller via `DioException.custom(...)` and `handler.rejectCustom(...)`, so `on MyException catch (e)` matches at the await boundary instead of always seeing `DioException`.
 
 ## 5.11.1
