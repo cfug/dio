@@ -416,6 +416,7 @@ abstract class DioMixin implements Dio {
 
   @override
   Future<Response<T>> fetch<T>(RequestOptions requestOptions) async {
+    final entryOptions = requestOptions;
     final callerCancelToken = requestOptions.cancelToken;
 
     if (T != dynamic &&
@@ -437,7 +438,7 @@ abstract class DioMixin implements Dio {
         final state = incomingState as InterceptorState;
         if (state.type == InterceptorResultType.next) {
           return listenCancelForAsyncTask(
-            callerCancelToken,
+            requestOptions.cancelToken,
             Future(() async {
               final options = state.data as RequestOptions;
               final handler = RequestInterceptorHandler._(options);
@@ -558,18 +559,26 @@ abstract class DioMixin implements Dio {
       future = future.then(requestInterceptorWrapper(fun));
     }
 
-    // Keep caller cancellation anchored to the token captured at fetch entry.
+    // Add dispatching callback into the request flow.
     future = future.then(
       requestInterceptorWrapper((options, handler) async {
         requestOptions = options;
+        // An in-place change to the entry options detaches the caller token.
+        final boundCallerToken =
+            identical(entryOptions.cancelToken, callerCancelToken)
+                ? callerCancelToken
+                : null;
         final replacementToken =
-            identical(callerCancelToken, options.cancelToken)
+            identical(boundCallerToken, options.cancelToken)
                 ? null
                 : options.cancelToken;
         try {
           final response = await listenCancelForAsyncTask(
             replacementToken,
-            _dispatchRequest<T>(options, callerCancelToken: callerCancelToken),
+            listenCancelForAsyncTask(
+              boundCallerToken,
+              _dispatchRequest<T>(options, callerCancelToken: boundCallerToken),
+            ),
           );
           handler.resolve(response, true);
         } on DioException catch (error) {

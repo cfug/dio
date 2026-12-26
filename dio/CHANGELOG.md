@@ -9,13 +9,11 @@ See the [Migration Guide][] for the complete breaking changes list.**
   consumer cancels its subscription or stops reading with `first` or `take`.
 - Include the request method and path in duplicate interceptor completion
   errors.
-- Prevent dispatch after cancellation during request encoding. Dio captures
-  the caller's cancel token at `fetch` entry and honors it through dispatch and
-  response-body reads, even if an interceptor replaces or clears
-  `RequestOptions.cancelToken` in place. If an interceptor sets a replacement
-  token in place and that token is cancelled while a later request interceptor
-  is pending, Dio observes the cancellation when the later interceptor forwards
-  the request and skips the adapter.
+- Prevent dispatch after cancellation during request encoding. When an
+  interceptor replaces the cancel token with `copyWith`, either token can
+  cancel the request during dispatch and release the underlying response.
+  Assigning or clearing `RequestOptions.cancelToken` in place still detaches
+  the original caller token.
 - Fix `RequestOptions.uri` appending `queryParameters` after an existing
   `#fragment` in `path`, which put the query text inside the fragment so the
   server never received it as a query string. The query is now inserted

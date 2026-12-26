@@ -114,52 +114,154 @@ void main() {
       expect(walkThroughHandlers, isFalse);
     });
 
+    test('an in-place replacement token cancels a pending interceptor',
+        () async {
+      final client = MockHttpClient();
+      final replacementToken = CancelToken();
+      final entered = Completer<void>();
+      final dio = Dio()
+        ..httpClientAdapter = IOHttpClientAdapter(
+          createHttpClient: () => client,
+        )
+        ..interceptors.addAll([
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              options.cancelToken = replacementToken;
+              handler.next(options);
+            },
+          ),
+          InterceptorsWrapper(
+            onRequest: (_, __) => entered.complete(),
+          ),
+        ]);
+      addTearDown(() => dio.close(force: true));
+
+      final result = dio.get<void>(
+        'https://example.com',
+        cancelToken: CancelToken(),
+      );
+      await entered.future;
+      replacementToken.cancel('session ended');
+
+      await expectLater(
+        result.timeout(const Duration(seconds: 1)),
+        throwsA(same(replacementToken.cancelError)),
+      );
+      verifyNever(client.openUrl(any, any));
+    });
+
+    for (final clearToken in [false, true]) {
+      test(
+        'in-place token ${clearToken ? 'clearing' : 'replacement'} detaches '
+        'the caller during dispatch',
+        () async {
+          final callerToken = CancelToken();
+          final adapter = _PendingResponseAdapter();
+          final dio = Dio()
+            ..httpClientAdapter = adapter
+            ..interceptors.add(
+              InterceptorsWrapper(
+                onRequest: (options, handler) {
+                  options.cancelToken = clearToken ? null : CancelToken();
+                  handler.next(options);
+                },
+              ),
+            );
+          addTearDown(() => dio.close(force: true));
+
+          final result = dio.get<String>(
+            'https://example.com',
+            cancelToken: callerToken,
+          );
+          await adapter.started.future;
+          callerToken.cancel('caller stopped');
+          await Future<void>.delayed(Duration.zero);
+          adapter.complete();
+
+          expect((await result).data, 'ok');
+          expect(adapter.cancelled.isCompleted, isFalse);
+        },
+      );
+    }
+
     test(
-      'caller cancellation survives in-place request token replacement',
+      'in-place token replacement detaches the caller during encoding',
       () async {
-        final client = MockHttpClient();
         final callerToken = CancelToken();
-        final replacementToken = CancelToken();
         final encodingStarted = Completer<void>();
         final encoded = Completer<List<int>>();
         final dio = Dio()
-          ..httpClientAdapter = IOHttpClientAdapter(
-            createHttpClient: () => client,
+          ..httpClientAdapter = _ResponseAdapter(
+            ResponseBody.fromString('ok', 200),
           )
           ..interceptors.add(
             InterceptorsWrapper(
               onRequest: (options, handler) {
-                options.cancelToken = replacementToken;
+                options.cancelToken = CancelToken();
                 handler.next(options);
               },
             ),
           );
         addTearDown(() => dio.close(force: true));
 
-        final cancelled = expectLater(
-          dio.post<void>(
-            'https://example.com',
-            data: 'payload',
-            cancelToken: callerToken,
-            options: Options(
-              requestEncoder: (_, __) {
-                encodingStarted.complete();
-                return encoded.future;
-              },
-            ),
+        final result = dio.post<String>(
+          'https://example.com',
+          data: 'payload',
+          cancelToken: callerToken,
+          options: Options(
+            requestEncoder: (_, __) {
+              encodingStarted.complete();
+              return encoded.future;
+            },
           ),
-          throwsDioException(DioExceptionType.cancel),
         );
-
         await encodingStarted.future;
         callerToken.cancel();
-        await cancelled;
         encoded.complete([1]);
-        await Future<void>.delayed(Duration.zero);
 
-        verifyNever(client.openUrl(any, any));
+        expect((await result).data, 'ok');
       },
     );
+
+    for (final cancelCaller in [false, true]) {
+      test(
+        'copyWith lets the ${cancelCaller ? 'caller' : 'replacement'} '
+        'token cancel pending dispatch',
+        () async {
+          final callerToken = CancelToken();
+          final replacementToken = CancelToken();
+          final adapter = _PendingResponseAdapter();
+          final dio = Dio()
+            ..httpClientAdapter = adapter
+            ..interceptors.add(
+              InterceptorsWrapper(
+                onRequest: (options, handler) {
+                  handler.next(options.copyWith(cancelToken: replacementToken));
+                },
+              ),
+            );
+          addTearDown(() => dio.close(force: true));
+
+          final result = dio.get<void>(
+            'https://example.com',
+            cancelToken: callerToken,
+          );
+          await adapter.started.future;
+          final token = cancelCaller ? callerToken : replacementToken;
+          token.cancel('request stopped');
+
+          try {
+            await expectLater(
+              result.timeout(const Duration(seconds: 1)),
+              throwsA(same(token.cancelError)),
+            );
+            await adapter.cancelled.future.timeout(const Duration(seconds: 1));
+          } finally {
+            adapter.complete();
+          }
+        },
+      );
+    }
 
     test(
       'caller cancellation survives request interceptor token replacement',
@@ -435,4 +537,23 @@ class _ResponseAdapter extends MockAdapter {
     Future<void>? cancelFuture,
   ) async =>
       response;
+}
+
+class _PendingResponseAdapter extends MockAdapter {
+  final started = Completer<void>();
+  final cancelled = Completer<void>();
+  final _response = Completer<ResponseBody>();
+
+  void complete() => _response.complete(ResponseBody.fromString('ok', 200));
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) {
+    cancelFuture?.then((_) => cancelled.complete());
+    started.complete();
+    return _response.future;
+  }
 }
