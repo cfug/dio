@@ -28,6 +28,9 @@ See the [Migration Guide][] for the complete breaking changes list.**
   This check receives the connection's host and port, which for a followed redirect are those of the redirect target.
   The callback still runs for every response, which remains the only check in other setups and through a proxy,
   so the first request on a new connection is checked twice.
+  If you copied the previous README example, which passed `createHttpClient` with a `badCertificateCallback`
+  that accepts every certificate, the request is still sent before the check.
+  Remove `createHttpClient` to check before sending. See the [Migration Guide][].
 
 ## 5.11.1
 
