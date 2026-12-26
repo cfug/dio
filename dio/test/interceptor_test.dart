@@ -28,20 +28,27 @@ class _MyApiException implements Exception {
 }
 
 void main() {
+  const duplicateCompletionMessage = 'The `handler` has already been called, '
+      'make sure each handler gets called only once.';
+
   test('Throws precise StateError for duplicate calls', () async {
-    const message = 'The `handler` has already been called, '
-        'make sure each handler gets called only once.';
     final duplicateRequestCallsDio = Dio()
       ..options.baseUrl = MockAdapter.mockBase
       ..httpClientAdapter = MockAdapter()
-      ..interceptors.add(
+      ..interceptors.addAll([
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            handler
+                .next(options.copyWith(method: 'POST', path: '/replacement'));
+          },
+        ),
         InterceptorsWrapper(
           onRequest: (options, handler) {
             handler.next(options);
             handler.next(options);
           },
         ),
-      );
+      ]);
     final duplicateResponseCalls = Dio()
       ..options.baseUrl = MockAdapter.mockBase
       ..httpClientAdapter = MockAdapter()
@@ -70,7 +77,9 @@ void main() {
         allOf([
           isA<DioException>(),
           (DioException e) => e.error is StateError,
-          (DioException e) => (e.error as StateError).message == message,
+          (DioException e) =>
+              (e.error as StateError).message ==
+              '$duplicateCompletionMessage (POST /replacement)',
         ]),
       ),
     );
@@ -80,7 +89,9 @@ void main() {
         allOf([
           isA<DioException>(),
           (DioException e) => e.error is StateError,
-          (DioException e) => (e.error as StateError).message == message,
+          (DioException e) =>
+              (e.error as StateError).message ==
+              '$duplicateCompletionMessage (GET /test)',
         ]),
       ),
     );
@@ -90,11 +101,60 @@ void main() {
         allOf([
           isA<DioException>(),
           (DioException e) => e.error is StateError,
-          (DioException e) => (e.error as StateError).message == message,
+          (DioException e) =>
+              (e.error as StateError).message ==
+              '$duplicateCompletionMessage (GET /)',
         ]),
       ),
     );
   });
+
+  test(
+    'Async duplicate completion reports the error interceptor request',
+    () async {
+      final releaseCallback = Completer<void>();
+      final uncaughtError = Completer<Object>();
+      final options = RequestOptions(
+        method: 'POST',
+        path: 'https://user:password@mockserver/retry?token=secret#fragment',
+        queryParameters: {'apiKey': 'another-secret'},
+      );
+      final dio = Dio()
+        ..options.baseUrl = MockAdapter.mockBase
+        ..httpClientAdapter = MockAdapter()
+        ..interceptors.addAll([
+          InterceptorsWrapper(
+            onError: (error, handler) {
+              handler.next(DioException(requestOptions: options));
+            },
+          ),
+          InterceptorsWrapper(
+            onError: (error, handler) async {
+              handler.resolve(
+                Response(requestOptions: error.requestOptions, data: 'retried'),
+              );
+              await releaseCallback.future;
+              handler.reject(error);
+            },
+          ),
+        ]);
+
+      final response = await runZonedGuarded(
+        () => dio.get<String>('/test-not-found'),
+        (error, _) => uncaughtError.complete(error),
+      );
+      expect(response?.data, 'retried');
+      releaseCallback.complete();
+      expect(
+        await uncaughtError.future.timeout(const Duration(seconds: 1)),
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          '$duplicateCompletionMessage (POST /retry)',
+        ),
+      );
+    },
+  );
 
   group('InterceptorState', () {
     test('toString()', () {
