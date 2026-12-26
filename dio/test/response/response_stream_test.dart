@@ -553,6 +553,131 @@ void main() {
       await observableSource.close();
     });
 
+    test('does not receive-timeout while an `await for` body awaits', () async {
+      final stream = handleResponseStream(
+        RequestOptions(
+          receiveTimeout: const Duration(milliseconds: 50),
+        ),
+        ResponseBody(source.stream, 200),
+      );
+
+      final received = <int>[];
+      final consume = () async {
+        await for (final chunk in stream) {
+          // `await for` pauses the stream while its body awaits.
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          received.addAll(chunk);
+        }
+      }();
+
+      source.add(Uint8List.fromList([1]));
+      source.add(Uint8List.fromList([2]));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      source.add(Uint8List.fromList([3]));
+      source.close();
+
+      await consume;
+      expect(received, [1, 2, 3]);
+    });
+
+    test('restarts the receive-timeout watch once the consumer resumes',
+        () async {
+      var closeCount = 0;
+      final stream = handleResponseStream(
+        RequestOptions(
+          receiveTimeout: const Duration(milliseconds: 50),
+        ),
+        ResponseBody(source.stream, 200, onClose: () => closeCount++),
+      );
+
+      final received = <int>[];
+      final errors = <Object>[];
+      final done = Completer<void>();
+      late StreamSubscription<List<int>> downstream;
+      downstream = stream.listen(
+        received.addAll,
+        onError: errors.add,
+        onDone: done.complete,
+      );
+
+      source.add(Uint8List.fromList([1]));
+      await Future<void>.delayed(Duration.zero);
+      downstream.pause();
+      expect(source.isPaused, isTrue);
+      // Stay paused for far longer than the receive timeout.
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(errors, isEmpty);
+      expect(
+        closeCount,
+        0,
+        reason: 'A paused consumer is not a stalled source.',
+      );
+
+      downstream.resume();
+      // The source stays silent, so the restarted watch must fire.
+      await done.future.timeout(const Duration(seconds: 5));
+      expect(errors, [matchesDioException(DioExceptionType.receiveTimeout)]);
+      expect(received, [1]);
+      expect(closeCount, 1);
+      expect(source.hasListener, isFalse);
+    });
+
+    test('does not close a completed response afterwards', () async {
+      var closeCount = 0;
+      final cancelToken = CancelToken();
+      final stream = handleResponseStream(
+        RequestOptions(
+          receiveTimeout: const Duration(milliseconds: 50),
+          cancelToken: cancelToken,
+        ),
+        ResponseBody(source.stream, 200, onClose: () => closeCount++),
+      );
+
+      final received = <int>[];
+      final done = Completer<void>();
+      stream.listen(received.addAll, onDone: done.complete);
+
+      source.add(Uint8List.fromList([1]));
+      source.close();
+      await done.future;
+      expect(received, [1]);
+
+      // The subscription is cancelled implicitly after done, and the request
+      // can be cancelled afterwards. Both have nothing left to release.
+      cancelToken.cancel();
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(closeCount, 0);
+    });
+
+    test('releases the source when the consumer cancels while paused',
+        () async {
+      final cancelToken = CancelToken();
+      var closeCount = 0;
+      final stream = handleResponseStream(
+        RequestOptions(
+          receiveTimeout: const Duration(milliseconds: 50),
+          cancelToken: cancelToken,
+        ),
+        ResponseBody(source.stream, 200, onClose: () => closeCount++),
+      );
+
+      final consume = () async {
+        // `break` cancels the subscription while `await for` keeps it paused.
+        await for (final _ in stream) {
+          break;
+        }
+      }();
+      source.add(Uint8List.fromList([1]));
+
+      await consume;
+      expect(source.hasListener, isFalse);
+      expect(closeCount, 1);
+      // A later cancellation of the request has nothing left to release.
+      cancelToken.cancel();
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(closeCount, 1);
+    });
+
     test('does not buffer an unbounded source when the consumer pauses',
         () async {
       // Model a socket-like source with an explicit production loop that

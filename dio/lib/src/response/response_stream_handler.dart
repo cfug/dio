@@ -13,6 +13,7 @@ import '../options.dart';
 /// or cancelled.
 ///
 /// - [options.receiveTimeout] between received chunks
+///   (suspended while the consumer is paused)
 /// - [options.onReceiveProgress] progress for received chunks
 /// - [options.cancelToken] for cancellation while receiving
 Stream<Uint8List> handleResponseStream(
@@ -22,10 +23,7 @@ Stream<Uint8List> handleResponseStream(
 }) {
   final source = response.stream;
   late StreamSubscription<List<int>> responseSubscription;
-  final responseSink = StreamController<Uint8List>(
-    onPause: () => responseSubscription.pause(),
-    onResume: () => responseSubscription.resume(),
-  );
+  final responseSink = StreamController<Uint8List>();
 
   late int totalLength;
   int receivedLength = 0;
@@ -70,8 +68,20 @@ Stream<Uint8List> handleResponseStream(
     });
   }
 
+  responseSink.onPause = () {
+    // The pause propagates to the source, so no chunk can arrive to
+    // restart the watch. A consumer that is not reading is not a
+    // stalled source.
+    stopWatchReceiveTimeout();
+    responseSubscription.pause();
+  };
+  responseSink.onResume = () {
+    watchReceiveTimeout();
+    responseSubscription.resume();
+  };
   responseSink.onCancel = () {
     // Dio already started cleanup. Do not delay terminal errors behind it.
+    // The subscription is also cancelled after the done event.
     if (responseSink.isClosed) {
       return null;
     }
@@ -110,6 +120,7 @@ Stream<Uint8List> handleResponseStream(
   );
 
   options.cancelToken?.whenCancel.whenComplete(() {
+    // Released already by a timeout, an error, or the consumer.
     if (responseSink.isClosed) {
       return;
     }
