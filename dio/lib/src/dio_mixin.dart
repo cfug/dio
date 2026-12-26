@@ -437,7 +437,7 @@ abstract class DioMixin implements Dio {
         final state = incomingState as InterceptorState;
         if (state.type == InterceptorResultType.next) {
           return listenCancelForAsyncTask(
-            requestOptions.cancelToken,
+            callerCancelToken,
             Future(() async {
               final options = state.data as RequestOptions;
               final handler = RequestInterceptorHandler._(options);
@@ -550,7 +550,7 @@ abstract class DioMixin implements Dio {
       future = future.then(requestInterceptorWrapper(fun));
     }
 
-    // The wrapper observes the caller token before dispatch updates the options.
+    // Keep caller cancellation anchored to the token captured at fetch entry.
     future = future.then(
       requestInterceptorWrapper((options, handler) async {
         requestOptions = options;
