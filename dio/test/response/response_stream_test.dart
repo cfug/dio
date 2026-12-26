@@ -92,6 +92,42 @@ void main() {
       });
     }
 
+    for (final type in [
+      DioExceptionType.receiveTimeout,
+      DioExceptionType.cancel,
+    ]) {
+      test('$type is delivered before adapter cleanup finishes', () async {
+        final cleanup = Completer<void>();
+        final source = StreamController<Uint8List>(
+          onCancel: () => cleanup.future,
+        );
+        final token = CancelToken();
+        final options = RequestOptions(
+          path: '/',
+          cancelToken: token,
+          receiveTimeout: type == DioExceptionType.receiveTimeout
+              ? const Duration(milliseconds: 30)
+              : null,
+        );
+        final stream =
+            handleResponseStream(options, ResponseBody(source.stream, 200));
+        try {
+          final result = stream.toList();
+          if (type == DioExceptionType.cancel) {
+            token.cancel();
+          }
+          await expectLater(
+            result.timeout(const Duration(seconds: 2)),
+            throwsA(isA<DioException>().having((e) => e.type, 'type', type)),
+          );
+          expect(source.hasListener, isFalse);
+        } finally {
+          cleanup.complete();
+          await source.close();
+        }
+      });
+    }
+
     test('cancel waits for asynchronous adapter cleanup', () async {
       final cleanupStarted = Completer<void>();
       final cleanupFinished = Completer<void>();

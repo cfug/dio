@@ -71,11 +71,13 @@ Stream<Uint8List> handleResponseStream(
   }
 
   responseSink.onCancel = () {
-    stopWatchReceiveTimeout();
-    if (!responseSink.isClosed) {
-      response.close();
-      responseSink.close();
+    // Dio already started cleanup. Do not delay terminal errors behind it.
+    if (responseSink.isClosed) {
+      return null;
     }
+    stopWatchReceiveTimeout();
+    response.close();
+    responseSink.close();
     return responseSubscription.cancel();
   };
 
