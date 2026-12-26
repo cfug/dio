@@ -111,7 +111,8 @@ mixin OptionsMixin {
 
   /// Common query parameters.
   ///
-  /// List values use the default [ListFormat.multiCompatible].
+  /// List values are encoded with the `listFormat` option,
+  /// which defaults to [ListFormat.multi].
   /// The value can be overridden per parameter by adding a [ListParam]
   /// object wrapping the actual List value and the desired format.
   late Map<String, dynamic /*String|Iterable<String>*/ > queryParameters;
@@ -668,10 +669,20 @@ class RequestOptions extends _RequestConfig with OptionsMixin {
         url = '${s[0]}:/${s[1].replaceAll('//', '/')}';
       }
     }
+    // Split off any fragment before appending the query string, so the
+    // query ends up before the fragment as RFC 3986 §3 requires
+    // (scheme:authority/path?query#fragment). Otherwise queryParameters
+    // would be appended after the fragment and become part of it.
+    final fragmentIndex = url.indexOf('#');
+    final fragment = fragmentIndex == -1 ? '' : url.substring(fragmentIndex);
+    if (fragmentIndex != -1) {
+      url = url.substring(0, fragmentIndex);
+    }
     final query = Transformer.urlEncodeQueryMap(queryParameters, listFormat);
     if (query.isNotEmpty) {
       url += (url.contains('?') ? '&' : '?') + query;
     }
+    url += fragment;
     // Normalize the url.
     return Uri.parse(url).normalizePath();
   }

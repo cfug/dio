@@ -5,6 +5,22 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
+- Fix `RequestOptions.uri` appending `queryParameters` after an existing
+  `#fragment` in `path`, which put the query text inside the fragment so the
+  server never received it as a query string. The query is now inserted
+  before the fragment, per RFC 3986 §3.
+- Fix the `queryParameters` doc of `BaseOptions` and `RequestOptions`,
+  which said list values default to `ListFormat.multiCompatible`.
+  They are encoded with `listFormat`, which defaults to `ListFormat.multi`.
+- Fix `IOHttpClientAdapter` leaking a pooled connection when `connectTimeout`
+  fires while the request is still waiting for a connection. With
+  `HttpClient.maxConnectionsPerHost` set, the leaked connections could occupy
+  every slot of a host, making all later requests to it fail with
+  `connectionTimeout` until the client was recreated.
+- Run certificate pinning and TLS exception tests against local HTTPS servers
+  instead of relying on badssl.com availability.
+- Fix `ListFormat.tsv` joining values with a literal `\t` (a backslash and a `t`)
+  instead of a tab character.
 - Fix `IOHttpClientAdapter.validateCertificate` running only after the request had been sent.
   When the adapter uses the default `HttpClient` as is (no `createHttpClient`, `onHttpClientCreate`, or `HttpOverrides`),
   each new direct HTTPS connection is now checked after the TLS handshake and before any request data is written,
