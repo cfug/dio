@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-*None.*
+- Release native request resources when a consumer stops reading a response early.
 
 ## 1.8.0
 

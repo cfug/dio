@@ -80,18 +80,15 @@ Stream<Uint8List> handleResponseStream(
     responseSubscription.resume();
   };
   responseSink.onCancel = () {
-    // The subscription is also cancelled after the done event,
-    // when everything is released already.
+    // Dio already started cleanup. Do not delay terminal errors behind it.
+    // The subscription is also cancelled after the done event.
     if (responseSink.isClosed) {
-      return;
+      return null;
     }
-    // The watch is stopped while paused, so a consumer cancelling without
-    // resuming (e.g. `break` in `await for`) can no longer rely on the
-    // receive timeout to release the source.
     stopWatchReceiveTimeout();
     response.close();
-    responseSubscription.cancel();
     responseSink.close();
+    return responseSubscription.cancel();
   };
 
   // Also start watching before the first chunk to cover the gap between

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -179,6 +180,35 @@ void main() {
 
       // Abort trigger must have fired so upload body bytes can be GC'd.
       expect(abortTriggerFired, isTrue);
+    });
+
+    test('first releases the abort trigger without cancelling a shared token',
+        () async {
+      final source = StreamController<Uint8List>();
+      final mock = ClientMock()
+        ..response = StreamedResponse(source.stream, 200);
+      final dio = Dio()..httpClientAdapter = ConversionLayerAdapter(mock);
+      final token = CancelToken();
+      addTearDown(() async {
+        token.cancel();
+        await source.close();
+      });
+
+      final response = await dio.get<ResponseBody>(
+        'https://example.com/',
+        options: Options(responseType: ResponseType.stream),
+        cancelToken: token,
+      );
+      var released = false;
+      final request = mock.request! as Abortable;
+      request.abortTrigger!.whenComplete(() => released = true);
+      final chunk = Uint8List.fromList([1]);
+      source.add(chunk);
+      expect(await response.data!.stream.first, chunk);
+      await Future<void>.delayed(Duration.zero);
+      expect(source.hasListener, isFalse);
+      expect(released, isTrue);
+      expect(token.isCancelled, isFalse);
     });
 
     test('abortTrigger completes when response stream has an error', () async {

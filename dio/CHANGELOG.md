@@ -5,6 +5,8 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
+- Release response resources and stop receive timeouts when a streamed response
+  consumer cancels its subscription or stops reading with `first` or `take`.
 - Fix `RequestOptions.uri` appending `queryParameters` after an existing
   `#fragment` in `path`, which put the query text inside the fragment so the
   server never received it as a query string. The query is now inserted
