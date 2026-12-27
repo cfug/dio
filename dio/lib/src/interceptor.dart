@@ -572,6 +572,10 @@ class _TaskQueue<T, V extends _BaseHandler> {
 /// `onRequest`, `onResponse`, and `onError` are processed in separate queues
 /// when running concurrent requests. These queues run in parallel,
 /// new requests can be initiated before previous have been completed.
+///
+/// Cancelling the active request releases its queue only after its `async`
+/// callback has returned, so callbacks never overlap. Observe the cancellation
+/// or use a timeout instead of awaiting a future that may never complete.
 class QueuedInterceptor extends Interceptor {
   final _requestQueue = _TaskQueue<RequestOptions, RequestInterceptorHandler>();
   final _responseQueue = _TaskQueue<Response, ResponseInterceptorHandler>();

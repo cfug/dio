@@ -404,6 +404,94 @@ void main() {
     await Future.wait([aRejected, bRejected]);
     expect(bCallbackStarted, isTrue);
   });
+
+  // A direct subclass returns its Future to the queue, unlike
+  // QueuedInterceptorsWrapper, whose callbacks are typed `void`.
+  group('direct QueuedInterceptor subclass with an async override', () {
+    late Dio dio;
+    late _RefreshInterceptor interceptor;
+    late CancelToken tokenA;
+    late Future<void> aRejected;
+    late Future<void> bRejected;
+
+    Future<void> cancelWhileRefreshing({required bool completeHandler}) async {
+      interceptor = _RefreshInterceptor(completeHandler: completeHandler);
+      dio = Dio()
+        ..httpClientAdapter = _UnauthorizedMockAdapter()
+        ..interceptors.add(interceptor);
+      tokenA = CancelToken();
+
+      aRejected = expectLater(
+        dio.get('https://example.com/a', cancelToken: tokenA),
+        throwsA(
+          isA<DioException>()
+              .having((e) => e.type, 'type', DioExceptionType.cancel),
+        ),
+      );
+      await interceptor.refreshStarted.future;
+
+      bRejected = expectLater(
+        dio.get('https://example.com/b'),
+        throwsA(isA<DioException>()),
+      );
+      // Let B reach the queue behind A, then cancel A mid-refresh.
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      tokenA.cancel('cancel A');
+      // Give an incorrectly released queue time to start B's callback.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+
+    test('does not start the next callback while the cancelled one is awaiting',
+        () async {
+      await cancelWhileRefreshing(completeHandler: true);
+      expect(interceptor.events, ['start /a']);
+
+      interceptor.releaseRefresh.complete();
+      await Future.wait([aRejected, bRejected]);
+      expect(interceptor.events, ['start /a', 'end /a', 'start /b']);
+    });
+
+    test(
+        'advances once the cancelled callback returns without completing '
+        'its handler', () async {
+      await cancelWhileRefreshing(completeHandler: false);
+      expect(interceptor.events, ['start /a']);
+
+      interceptor.releaseRefresh.complete();
+      // B must complete promptly; if the queue stalled this times out.
+      await Future.wait([aRejected, bRejected])
+          .timeout(const Duration(seconds: 2));
+      expect(interceptor.events, ['start /a', 'end /a', 'start /b']);
+    });
+  });
+}
+
+class _RefreshInterceptor extends QueuedInterceptor {
+  _RefreshInterceptor({required this.completeHandler});
+
+  /// Whether the callback for `/a` completes its handler after the refresh.
+  final bool completeHandler;
+  final events = <String>[];
+  final refreshStarted = Completer<void>();
+  final releaseRefresh = Completer<void>();
+
+  @override
+  Future<void> onError(
+    DioException err,
+    ErrorInterceptorHandler handler,
+  ) async {
+    final path = err.requestOptions.uri.path;
+    events.add('start $path');
+    if (path == '/a') {
+      refreshStarted.complete();
+      await releaseRefresh.future;
+      events.add('end $path');
+      if (!completeHandler) {
+        return;
+      }
+    }
+    handler.next(err);
+  }
 }
 
 class _MockAdapter implements HttpClientAdapter {
