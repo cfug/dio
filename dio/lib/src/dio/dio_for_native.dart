@@ -62,11 +62,16 @@ class DioForNative with DioMixin implements Dio {
           } else {
             implyResponseType = ResponseType.json;
           }
-          final res = await transformer.transformResponse(
-            response.requestOptions.copyWith(responseType: implyResponseType),
-            response.data as ResponseBody,
-          );
-          response.data = res;
+          final responseBody = response.data as ResponseBody;
+          try {
+            response.data = await transformer.transformResponse(
+              response.requestOptions.copyWith(responseType: implyResponseType),
+              responseBody,
+            );
+          } catch (_) {
+            _discardBody(responseBody);
+            rethrow;
+          }
         } else {
           response.data = null;
         }
@@ -74,33 +79,53 @@ class DioForNative with DioMixin implements Dio {
       rethrow;
     }
     final File file;
-    if (savePath is FutureOr<String> Function(Headers)) {
-      // Add real Uri and redirect information to headers.
-      response.headers
-        ..add('redirects', response.redirects.length.toString())
-        ..add('uri', response.realUri.toString());
-      file = File(await savePath(response.headers));
-    } else if (savePath is String) {
-      file = File(savePath);
-    } else {
-      throw ArgumentError.value(
-        savePath.runtimeType,
-        'savePath',
-        'The type must be `String` or `FutureOr<String> Function(Headers)`.',
+    RandomAccessFile raf;
+    final int total;
+    try {
+      if (savePath is FutureOr<String> Function(Headers)) {
+        // Add real Uri and redirect information to headers.
+        response.headers
+          ..add('redirects', response.redirects.length.toString())
+          ..add('uri', response.realUri.toString());
+        file = File(await savePath(response.headers));
+      } else if (savePath is String) {
+        file = File(savePath);
+      } else {
+        throw ArgumentError.value(
+          savePath.runtimeType,
+          'savePath',
+          'The type must be `String` or `FutureOr<String> Function(Headers)`.',
+        );
+      }
+
+      // If the file already exists, the method fails.
+      file.createSync(recursive: true);
+
+      // Shouldn't call file.writeAsBytesSync(list, flush: flush),
+      // because it can write all bytes by once. Consider that the file is
+      // a very big size (up to 1 Gigabytes), it will be expensive in memory.
+      raf = file.openSync(
+        mode: fileAccessMode == FileAccessMode.write
+            ? FileMode.write
+            : FileMode.append,
       );
+
+      bool compressed = false;
+      final contentEncoding = response.headers.value(
+        Headers.contentEncodingHeader,
+      );
+      if (contentEncoding != null) {
+        compressed = ['gzip', 'deflate', 'compress'].contains(contentEncoding);
+      }
+      if (lengthHeader == Headers.contentLengthHeader && compressed) {
+        total = -1;
+      } else {
+        total = int.parse(response.headers.value(lengthHeader) ?? '-1');
+      }
+    } catch (_) {
+      _discardBody(response.data!);
+      rethrow;
     }
-
-    // If the file already exists, the method fails.
-    file.createSync(recursive: true);
-
-    // Shouldn't call file.writeAsBytesSync(list, flush: flush),
-    // because it can write all bytes by once. Consider that the file is
-    // a very big size (up to 1 Gigabytes), it will be expensive in memory.
-    RandomAccessFile raf = file.openSync(
-      mode: fileAccessMode == FileAccessMode.write
-          ? FileMode.write
-          : FileMode.append,
-    );
 
     // Create a Completer to notify the success/error state.
     final completer = Completer<Response>();
@@ -108,19 +133,6 @@ class DioForNative with DioMixin implements Dio {
 
     // Stream<Uint8List>
     final stream = response.data!.stream;
-    bool compressed = false;
-    int total = 0;
-    final contentEncoding = response.headers.value(
-      Headers.contentEncodingHeader,
-    );
-    if (contentEncoding != null) {
-      compressed = ['gzip', 'deflate', 'compress'].contains(contentEncoding);
-    }
-    if (lengthHeader == Headers.contentLengthHeader && compressed) {
-      total = -1;
-    } else {
-      total = int.parse(response.headers.value(lengthHeader) ?? '-1');
-    }
 
     Future<void>? asyncWrite;
     bool closed = false;
@@ -195,5 +207,15 @@ class DioForNative with DioMixin implements Dio {
       completer.future,
       requestOptions: response.requestOptions,
     );
+  }
+}
+
+/// Cancels a [body] that a failed download will not read, which closes the
+/// response and lets the request settle.
+void _discardBody(ResponseBody body) {
+  try {
+    unawaited(body.stream.listen((_) {}).cancel().catchError((_) {}));
+  } on StateError {
+    // A failed transformer has already listened to the stream.
   }
 }

@@ -608,6 +608,152 @@ void main() {
       expect(token.cancelError!.requestOptions.data, isNull);
     });
 
+    group('an interceptor token releases a request when', () {
+      late CancelToken token;
+      late Dio dio;
+
+      setUp(() {
+        token = CancelToken();
+        dio = Dio(BaseOptions(baseUrl: 'https://example.com'))
+          ..httpClientAdapter = _CallbackAdapter(
+            (options) => ResponseBody.fromString(
+              'ok',
+              options.path == '/failed' ? 500 : 200,
+            ),
+          )
+          ..interceptors.add(
+            InterceptorsWrapper(
+              onRequest: (options, handler) {
+                options.cancelToken = token;
+                handler.next(options);
+              },
+            ),
+          );
+      });
+
+      tearDown(() {
+        dio.close(force: true);
+        // Nothing of the settled request may reach a later cancellation.
+        token.cancel();
+        expect(token.cancelError!.requestOptions.path, isEmpty);
+        expect(token.cancelError!.requestOptions.data, isNull);
+      });
+
+      test('its response transformation fails', () async {
+        dio.transformer = _FailingTransformer(ResponseType.json);
+
+        await expectLater(
+          dio.post<dynamic>('/a', data: 'payload'),
+          throwsDioException(DioExceptionType.unknown),
+        );
+        expect(token.requestOptions, isNull);
+      });
+
+      test('an interceptor discards its response stream', () async {
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onResponse: (response, handler) => handler.reject(
+              DioException(requestOptions: response.requestOptions),
+            ),
+          ),
+        );
+
+        await expectLater(
+          dio.post<ResponseBody>(
+            '/a',
+            data: 'payload',
+            options: Options(responseType: ResponseType.stream),
+          ),
+          throwsDioException(DioExceptionType.unknown),
+        );
+        expect(token.requestOptions, isNull);
+      });
+
+      test('the stream of its error response is consumed', () async {
+        late DioException error;
+        try {
+          await dio.get<ResponseBody>(
+            '/failed',
+            options: Options(responseType: ResponseType.stream),
+          );
+        } on DioException catch (e) {
+          error = e;
+        }
+        // The caller can still read the body through the exception.
+        expect(token.requestOptions, same(error.requestOptions));
+
+        await (error.response!.data as ResponseBody).stream.drain<void>();
+        await Future<void>.delayed(Duration.zero);
+        expect(token.requestOptions, isNull);
+      });
+
+      test(
+        'its download cannot be saved',
+        () async {
+          await expectLater(
+            dio.download('/a', (Headers _) => throw StateError('no path')),
+            throwsStateError,
+          );
+          await Future<void>.delayed(Duration.zero);
+          expect(token.requestOptions, isNull);
+
+          dio.transformer = _FailingTransformer(ResponseType.json);
+          await expectLater(
+            dio.download('/failed', 'unused'),
+            throwsStateError,
+          );
+          await Future<void>.delayed(Duration.zero);
+          expect(token.requestOptions, isNull);
+        },
+        testOn: 'vm',
+      );
+    });
+
+    test('a discarded response keeps the token of a pending request', () async {
+      final token = CancelToken();
+      final entered = Completer<void>();
+      final dio = Dio(BaseOptions(baseUrl: 'https://example.com'))
+        ..httpClientAdapter = _CallbackAdapter(
+          (_) => ResponseBody.fromString('ok', 200),
+        )
+        ..transformer = _FailingTransformer(ResponseType.json)
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              options.cancelToken = token;
+              handler.next(options);
+            },
+          ),
+        )
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              if (options.path == '/pending') {
+                entered.complete();
+              } else {
+                handler.next(options);
+              }
+            },
+          ),
+        );
+      addTearDown(() => dio.close(force: true));
+
+      final expectation = expectLater(
+        dio.get<dynamic>('/pending'),
+        throwsA(predicate((e) => identical(e, token.cancelError))),
+      );
+      await entered.future;
+      await expectLater(
+        dio.get<dynamic>('/discarded'),
+        throwsDioException(DioExceptionType.unknown),
+      );
+      expect(token.requestOptions?.path, '/pending');
+
+      token.cancel();
+      await expectation;
+      expect(token.cancelError!.requestOptions.path, '/pending');
+    });
+
     for (final cancelCaller in [true, false]) {
       test(
         'response stream releases its source when the '
@@ -870,4 +1016,21 @@ class _CallbackAdapter extends MockAdapter {
     Future<void>? cancelFuture,
   ) async =>
       respond(options);
+}
+
+class _FailingTransformer extends SyncTransformer {
+  _FailingTransformer(this.responseType);
+
+  final ResponseType responseType;
+
+  @override
+  Future<dynamic> transformResponse(
+    RequestOptions options,
+    ResponseBody responseBody,
+  ) async {
+    if (options.responseType == responseType) {
+      throw StateError('transformation failed');
+    }
+    return super.transformResponse(options, responseBody);
+  }
 }

@@ -628,17 +628,22 @@ abstract class DioMixin implements Dio {
       future = future.catchError(errorInterceptorWrapper(fun));
     }
     // Normalize errors, converts errors to [DioException].
+    Object? returnedData;
     try {
       final data = await future;
-      return assureResponse<T>(
+      final response = assureResponse<T>(
         data is InterceptorState ? data.data : data,
         requestOptions,
       );
+      returnedData = response.data;
+      return response;
     } catch (e) {
       final isState = e is InterceptorState;
       if (isState) {
         if (e.type == InterceptorResultType.resolve) {
-          return assureResponse<T>(e.data, requestOptions);
+          final response = assureResponse<T>(e.data, requestOptions);
+          returnedData = response.data;
+          return response;
         }
       }
       final dioException = assureDioException(
@@ -655,9 +660,10 @@ abstract class DioMixin implements Dio {
           dioException.stackTrace,
         );
       }
+      returnedData = dioException.response?.data;
       throw dioException;
     } finally {
-      tokenBindings.release();
+      tokenBindings.settle(returnedData);
     }
   }
 
@@ -714,14 +720,14 @@ abstract class DioMixin implements Dio {
       );
       final statusOk = reqOpt.validateStatus(responseBody.statusCode);
       if (statusOk || reqOpt.receiveDataWhenStatusError == true) {
-        tokenBindings.retain();
+        tokenBindings.openBody(responseBody);
         responseBody.stream = handleResponseStream(
           reqOpt,
           responseBody,
           cancelFuture: cancelFuture?.then(
             (e) => _cancelErrorFor(e, reqOpt),
           ),
-          onDone: tokenBindings.release,
+          onDone: tokenBindings.closeBody,
         );
 
         Object? data = await transformer.transformResponse(
@@ -980,7 +986,8 @@ DioException _cancelErrorFor(DioException error, RequestOptions options) {
 /// of a settled one, and its data, alive.
 class _CancelTokenBindings {
   final _options = Map<CancelToken, RequestOptions>.identity();
-  int _users = 1;
+  ResponseBody? _body;
+  bool _settled = false;
 
   void bind(CancelToken? cancelToken, RequestOptions options) {
     if (cancelToken != null && cancelToken.requestOptions == null) {
@@ -989,14 +996,27 @@ class _CancelTokenBindings {
     }
   }
 
-  /// Keeps the bindings until another [release], for a response body that is
-  /// still being read after the request has returned.
-  void retain() => _users++;
+  void openBody(ResponseBody body) => _body = body;
 
-  void release() {
-    if (--_users > 0) {
-      return;
+  void closeBody() {
+    _body = null;
+    if (_settled) {
+      _release();
     }
+  }
+
+  /// Releases the tokens unless [returnedData], which the caller receives, is
+  /// the response body that is still open. Nobody can finish reading a body
+  /// that was discarded by an error or an interceptor.
+  void settle(Object? returnedData) {
+    _settled = true;
+    if (_body == null || !identical(_body, returnedData)) {
+      _release();
+    }
+  }
+
+  void _release() {
+    _body = null;
     _options.forEach((cancelToken, options) {
       if (identical(cancelToken.requestOptions, options)) {
         cancelToken.requestOptions = null;
