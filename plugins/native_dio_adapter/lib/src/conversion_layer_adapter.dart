@@ -181,6 +181,7 @@ extension on StreamedResponse {
       headers: Map.fromEntries(dioHeaders),
       isRedirect: isRedirect,
       statusMessage: reasonPhrase,
+      onClose: onStreamDone,
     );
   }
 }

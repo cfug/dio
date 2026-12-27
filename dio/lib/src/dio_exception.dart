@@ -207,6 +207,64 @@ class DioException implements Exception {
         stackTrace: stackTrace,
       );
 
+  /// Wraps a custom [error] and signals the request pipeline to rethrow
+  /// [error] verbatim (preserving its runtime type) to the caller of the
+  /// request method, instead of throwing this `DioException` wrapper.
+  ///
+  /// Use this from inside an [Interceptor] when you want callers to be
+  /// able to `try { await dio.get(...) } on MyException catch (e)` and
+  /// match by the original exception type.
+  ///
+  /// Example:
+  /// ```dart
+  /// dio.interceptors.add(InterceptorsWrapper(
+  ///   onError: (err, handler) {
+  ///     // The default `validateStatus` only accepts 2xx status codes,
+  ///     // so a 401 response reaches `onError` instead of `onResponse`.
+  ///     if (err.response?.statusCode == 401) {
+  ///       handler.reject(DioException.custom(
+  ///         UnauthorizedException(),
+  ///         requestOptions: err.requestOptions,
+  ///         response: err.response,
+  ///       ));
+  ///       return;
+  ///     }
+  ///     handler.next(err);
+  ///   },
+  /// ));
+  ///
+  /// try {
+  ///   await dio.get('/protected');
+  /// } on UnauthorizedException catch (_) {
+  ///   // Matches.
+  /// }
+  /// ```
+  ///
+  /// Internally, the marker survives traversal through subsequent
+  /// `onError` interceptors and through `QueuedInterceptor`s. The
+  /// inner [error] is only thrown at the final boundary of `Dio.fetch`.
+  ///
+  /// Requests that an interceptor sends through the same `Dio` have that
+  /// boundary too, so they throw [error] and not a [DioException]. Catch it
+  /// there and pass it on with `handler.rejectCustom`.
+  ///
+  /// Resolves https://github.com/cfug/dio/issues/1950.
+  factory DioException.custom(
+    Object error, {
+    required RequestOptions requestOptions,
+    StackTrace? stackTrace,
+    Response? response,
+    String? message,
+  }) =>
+      _CustomDioException(
+        type: DioExceptionType.unknown,
+        requestOptions: requestOptions,
+        response: response,
+        error: error,
+        stackTrace: stackTrace,
+        message: message,
+      );
+
   /// The request info for the request that throws exception.
   ///
   /// The info can be empty (e.g. `uri` equals to "")
@@ -247,7 +305,8 @@ class DioException implements Exception {
     StackTrace? stackTrace,
     String? message,
   }) {
-    return DioException(
+    final constructor = isCustom ? _CustomDioException.new : DioException.new;
+    return constructor(
       requestOptions: requestOptions ?? this.requestOptions,
       response: response ?? this.response,
       type: type ?? this.type,
@@ -311,6 +370,36 @@ class DioException implements Exception {
 
     return buffer.toString();
   }
+}
+
+/// The [DioException] created by [DioException.custom] and by copying one.
+///
+/// The type itself is the marker behind [DioExceptionCustomExtension.isCustom].
+/// A new member on [DioException], or a new parameter on
+/// [DioException.copyWith], would break classes that implement or extend
+/// [DioException], even if they never use custom exceptions.
+class _CustomDioException extends DioException {
+  _CustomDioException({
+    required super.requestOptions,
+    super.response,
+    super.type,
+    super.error,
+    super.stackTrace,
+    super.message,
+  });
+}
+
+/// Identifies the exceptions created by [DioException.custom].
+extension DioExceptionCustomExtension on DioException {
+  /// Whether the request pipeline rethrows [error] verbatim at the final
+  /// boundary of `Dio.fetch`, preserving its runtime type for the caller.
+  ///
+  /// `true` for exceptions created by [DioException.custom] or by the
+  /// `rejectCustom(...)` helpers on interceptor handlers, and for their
+  /// [copyWith] copies. `false` for every other [DioException], including
+  /// subclasses and implementations, which already reach the caller as they
+  /// are.
+  bool get isCustom => this is _CustomDioException;
 }
 
 /// The readable string builder's signature of

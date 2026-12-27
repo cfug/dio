@@ -42,6 +42,7 @@ Timeout, Custom adapters, Transformers, etc.
     * [Response](#response)
     * [Interceptors](#interceptors)
       * [Resolve and reject the request](#resolve-and-reject-the-request)
+        * [Throwing custom exceptions from interceptors](#throwing-custom-exceptions-from-interceptors)
       * [QueuedInterceptor](#queuedinterceptor)
         * [Example](#example)
       * [LogInterceptor](#loginterceptor)
@@ -552,6 +553,43 @@ final response = await dio.get('/test');
 print(response.data); // 'fake data'
 ```
 
+##### Throwing custom exceptions from interceptors
+
+By default, `dio` wraps any exception thrown from an interceptor inside a
+`DioException`, so callers always see `DioException` at the await boundary.
+If you want callers to be able to `catch` your own exception type
+directly, opt in via `DioException.custom(...)` or
+`handler.rejectCustom(...)`:
+
+```dart
+class UnauthorizedException implements Exception {}
+
+dio.interceptors.add(InterceptorsWrapper(
+  onError: (err, handler) {
+    // The default `validateStatus` only accepts 2xx status codes,
+    // so a 401 response reaches `onError` instead of `onResponse`.
+    if (err.response?.statusCode == 401) {
+      handler.rejectCustom(UnauthorizedException(), err.requestOptions);
+      return;
+    }
+    handler.next(err);
+  },
+));
+
+try {
+  await dio.get('/protected');
+} on UnauthorizedException catch (_) {
+  // Matches; the DioException wrapper is unwrapped at the pipeline boundary.
+}
+```
+
+Requests that an interceptor sends through the same `dio`, such as a retry
+after refreshing a token, throw the custom exception as well, not a
+`DioException`. Catch it there and pass it on with `handler.rejectCustom(...)`.
+
+See `DioException.custom` for the full signature.
+There is a complete example [here](../example_dart/lib/custom_exception_interceptor.dart).
+
 #### QueuedInterceptor
 
 `Interceptor` can be executed concurrently, that is,
@@ -658,6 +696,11 @@ StackTrace? stackTrace;
 
 /// The error message that throws a [DioException].
 String? message;
+
+/// Whether the caller of the request receives [error] itself instead of this
+/// `DioException`. Only `true` for exceptions created by [DioException.custom]
+/// or `handler.rejectCustom(...)`, and for their copies.
+bool get isCustom;
 ```
 
 ### DioExceptionType
