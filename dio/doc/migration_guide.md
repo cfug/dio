@@ -10,8 +10,46 @@ When new content need to be added to the migration guide, make sure they're foll
 
 ## Breaking versions
 
+- [Unreleased](#unreleased)
 - [5.0.0](#500)
 - [4.0.0](#400)
+
+## Unreleased
+
+### Summary
+
+- `IOHttpClientAdapter.validateCertificate` is also called before the request
+  is sent when the adapter uses the default `HttpClient`.
+
+### Details
+
+#### `validateCertificate`
+
+When neither `createHttpClient` nor `onHttpClientCreate` is set and no
+`HttpOverrides` are active, the callback is now called for each new direct HTTPS
+connection, after the TLS handshake and before the request is sent.
+It is still called for every response as well.
+
+- The first request on a new connection calls it twice. A callback with side
+  effects, such as counting or logging, observes the extra call.
+- For a followed redirect, the call before sending receives the host and port of
+  the redirect target, while the call on the response still receives those of
+  the original request. A callback that compares `host` or `port` has to accept
+  both:
+
+```diff
+ validateCertificate: (cert, host, port) {
+-  return host == 'api.example.com' && pinMatches(cert);
++  const hosts = {'api.example.com', 'cdn.example.com'};
++  return hosts.contains(host) && pinMatches(cert);
+ }
+```
+
+If your setup follows the previous README example, which passed
+`createHttpClient` with a `badCertificateCallback` that accepts every
+certificate, nothing changes: the request is still sent before the certificate
+is checked. Remove `createHttpClient` to check before sending. The default trust
+store then has to accept the certificate chain.
 
 ## 5.0.0
 

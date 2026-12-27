@@ -30,6 +30,16 @@ See the [Migration Guide][] for the complete breaking changes list.**
   before it completes (e.g. `break` in `await for`), and no longer close an
   already released response again when the request is cancelled afterwards.
 - Add an opt-in way for interceptors to propagate a custom exception type to the caller via `DioException.custom(...)` and `handler.rejectCustom(...)`, so `on MyException catch (e)` matches at the await boundary instead of always seeing `DioException`.
+- Fix `IOHttpClientAdapter.validateCertificate` running only after the request had been sent.
+  When the adapter uses the default `HttpClient` as is (no `createHttpClient`, `onHttpClientCreate`, or `HttpOverrides`),
+  each new direct HTTPS connection is now checked after the TLS handshake and before any request data is written,
+  so a rejected certificate no longer receives the request.
+  This check receives the connection's host and port, which for a followed redirect are those of the redirect target.
+  The callback still runs for every response, which remains the only check in other setups and through a proxy,
+  so the first request on a new connection is checked twice.
+  If you copied the previous README example, which passed `createHttpClient` with a `badCertificateCallback`
+  that accepts every certificate, the request is still sent before the check.
+  Remove `createHttpClient` to check before sending. See the [Migration Guide][].
 
 ## 5.11.1
 
