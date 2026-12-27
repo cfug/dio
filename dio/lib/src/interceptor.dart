@@ -21,6 +21,8 @@ class InterceptorState<T> {
 }
 
 abstract class _BaseHandler {
+  _BaseHandler(this._requestOptions);
+
   final _completer = Completer<InterceptorState>();
   void Function()? _processNextInQueue;
 
@@ -30,6 +32,9 @@ abstract class _BaseHandler {
   /// interceptor reads it here to know when the callback has finished.
   Future<dynamic>? _callbackFuture;
 
+  // Identifies which request a duplicate-completion error belongs to.
+  final RequestOptions? _requestOptions;
+
   @protected
   Future<InterceptorState> get future => _completer.future;
 
@@ -37,9 +42,19 @@ abstract class _BaseHandler {
 
   void _throwIfCompleted() {
     if (_completer.isCompleted) {
+      final requestOptions = _requestOptions;
+      var requestDescription = '';
+      if (requestOptions != null) {
+        // Use the path without URL credentials, query values, or fragments.
+        final path = Uri.tryParse(requestOptions.path)?.path;
+        requestDescription = path == null
+            ? ' (${requestOptions.method})'
+            : ' (${requestOptions.method} ${path.isEmpty ? '/' : path})';
+      }
       throw StateError(
         'The `handler` has already been called, '
-        'make sure each handler gets called only once.',
+        'make sure each handler gets called only once.'
+        '$requestDescription',
       );
     }
   }
@@ -98,6 +113,10 @@ Object? _invokeCallbackDynamically<T, V extends _BaseHandler>(
 
 /// The handler for interceptors to handle before the request has been sent.
 class RequestInterceptorHandler extends _BaseHandler {
+  RequestInterceptorHandler() : super(null);
+
+  RequestInterceptorHandler._(RequestOptions super.requestOptions);
+
   /// Deliver the [requestOptions] to the next interceptor.
   ///
   /// Typically, the method should be called once interceptors done
@@ -189,6 +208,10 @@ extension RequestInterceptorHandlerCustomExtension
 
 /// The handler for interceptors to handle after respond.
 class ResponseInterceptorHandler extends _BaseHandler {
+  ResponseInterceptorHandler() : super(null);
+
+  ResponseInterceptorHandler._(RequestOptions super.requestOptions);
+
   /// Deliver the [response] to the next interceptor.
   ///
   /// Typically, the method should be called once interceptors done
@@ -259,6 +282,10 @@ extension ResponseInterceptorHandlerCustomExtension
 
 /// The handler for interceptors to handle error occurred during the request.
 class ErrorInterceptorHandler extends _BaseHandler {
+  ErrorInterceptorHandler() : super(null);
+
+  ErrorInterceptorHandler._(RequestOptions super.requestOptions);
+
   /// Deliver the [error] to the next interceptor.
   ///
   /// Typically, the method should be called once interceptors done
