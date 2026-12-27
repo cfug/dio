@@ -23,7 +23,7 @@ jobs:
         with:
           persist-credentials: false
           token: ${{ secrets.CFUG_PUBLISHER }}
-      - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b #v1.8.2
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 #v1.9.0
       - uses: cfug/dio_issue_release_action@fabea0c8c802678977470bae92a317a5af94209b #v2.4.1
         with:
           github-token: ${{ secrets.CFUG_PUBLISHER }}
