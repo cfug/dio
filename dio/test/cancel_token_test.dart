@@ -521,6 +521,93 @@ void main() {
       testOn: 'vm',
     );
 
+    test(
+      'a download replaced with copyWith keeps the token error',
+      () async {
+        final token = CancelToken();
+        final directory = Directory.systemTemp.createTempSync('dio_cancel_');
+        addTearDown(() => directory.deleteSync(recursive: true));
+        final source = StreamController<Uint8List>()
+          ..add(Uint8List.fromList([1]));
+        final received = Completer<void>();
+        final dio = Dio(BaseOptions(baseUrl: 'https://example.com'))
+          ..httpClientAdapter = _ResponseAdapter(
+            ResponseBody(source.stream, 200),
+          )
+          ..interceptors.add(
+            InterceptorsWrapper(
+              onRequest: (options, handler) {
+                handler.next(options.copyWith(path: '/renamed'));
+              },
+            ),
+          );
+        addTearDown(() => dio.close(force: true));
+        addTearDown(() {
+          unawaited(source.close());
+        });
+
+        final result = dio.download(
+          '/original',
+          '${directory.path}/file',
+          cancelToken: token,
+          onReceiveProgress: (_, __) => received.complete(),
+        );
+        final expectation = expectLater(
+          result.timeout(const Duration(seconds: 1)),
+          throwsA(
+            predicate((e) => identical(e, token.cancelError), 'token error'),
+          ),
+        );
+        await received.future;
+        token.cancel('stop downloading');
+
+        await expectation;
+        expect(token.cancelError!.requestOptions.path, '/original');
+      },
+      testOn: 'vm',
+    );
+
+    test('an interceptor token does not describe settled requests', () async {
+      final token = CancelToken();
+      final bodies = <StreamController<Uint8List>>[];
+      final dio = Dio(BaseOptions(baseUrl: 'https://example.com'))
+        ..httpClientAdapter = _CallbackAdapter((options) {
+          if (options.responseType != ResponseType.stream) {
+            return ResponseBody.fromString('ok', 200);
+          }
+          final body = StreamController<Uint8List>();
+          bodies.add(body);
+          return ResponseBody(body.stream, 200);
+        })
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              options.cancelToken = token;
+              handler.next(options);
+            },
+          ),
+        );
+      addTearDown(() => dio.close(force: true));
+
+      await dio.post<String>('/completed', data: 'payload');
+      expect(token.requestOptions, isNull);
+
+      // A streamed request settles with its response body.
+      final response = await dio.get<ResponseBody>(
+        '/streamed',
+        options: Options(responseType: ResponseType.stream),
+      );
+      expect(token.requestOptions?.path, '/streamed');
+      unawaited(bodies.single.close());
+      await response.data!.stream.drain<void>();
+      await Future<void>.delayed(Duration.zero);
+      expect(token.requestOptions, isNull);
+
+      token.cancel('session ended');
+      expect(token.cancelError!.requestOptions.path, isEmpty);
+      expect(token.cancelError!.requestOptions.data, isNull);
+    });
+
     for (final cancelCaller in [true, false]) {
       test(
         'response stream releases its source when the '
@@ -633,6 +720,43 @@ void main() {
   });
 
   test(
+    'deallocates completed requests of a cancelled interceptor token',
+    () async {
+      final token = CancelToken();
+      final dio = Dio(BaseOptions(baseUrl: 'https://example.com'))
+        ..httpClientAdapter = _CallbackAdapter(
+          (_) => ResponseBody.fromString('ok', 200),
+        )
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              options.cancelToken = token;
+              handler.next(options);
+            },
+          ),
+        );
+      Future<WeakReference<Uint8List>> post(int index) async {
+        final payload = Uint8List(1024 * 1024);
+        await dio.post<String>('/$index', data: payload);
+        return WeakReference(payload);
+      }
+
+      final payloads = [for (var i = 0; i < 3; i++) await post(i)];
+      token.cancel('session ended');
+      await Future<void>.delayed(Duration.zero);
+      for (var i = 0; i < 3; i++) {
+        produceGarbage();
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      expect(payloads.map((payload) => payload.target), everyElement(isNull));
+      expect(token.isCancelled, isTrue);
+    },
+    tags: ['gc'],
+    testOn: 'vm',
+  );
+
+  test(
     'deallocates HttpClientRequest',
     () async {
       final client = MockHttpClient();
@@ -732,4 +856,18 @@ class _PendingResponseAdapter extends MockAdapter {
     started.complete();
     return _response.future;
   }
+}
+
+class _CallbackAdapter extends MockAdapter {
+  _CallbackAdapter(this.respond);
+
+  final ResponseBody Function(RequestOptions options) respond;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async =>
+      respond(options);
 }

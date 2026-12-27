@@ -419,13 +419,14 @@ abstract class DioMixin implements Dio {
     final entryOptions = requestOptions;
     final callerCancelToken = requestOptions.cancelToken;
 
+    final tokenBindings = _CancelTokenBindings();
+
     Future<R> listenCancel<R>(CancelToken? cancelToken, Future<R> future) {
-      cancelToken?.requestOptions ??= requestOptions;
+      tokenBindings.bind(cancelToken, requestOptions);
       return listenCancelForAsyncTask(
         cancelToken,
         future,
         requestOptions: requestOptions,
-        entryOptions: entryOptions,
       );
     }
 
@@ -573,6 +574,9 @@ abstract class DioMixin implements Dio {
     future = future.then(
       requestInterceptorWrapper((options, handler) async {
         requestOptions = options;
+        if (!identical(options, entryOptions)) {
+          _entryOptions[options] = WeakReference(entryOptions);
+        }
         // An in-place change to the entry options detaches the caller token.
         final boundCallerToken =
             identical(entryOptions.cancelToken, callerCancelToken)
@@ -589,7 +593,7 @@ abstract class DioMixin implements Dio {
               boundCallerToken,
               _dispatchRequest<T>(
                 options,
-                entryOptions: entryOptions,
+                tokenBindings: tokenBindings,
                 callerCancelToken: boundCallerToken,
               ),
             ),
@@ -652,12 +656,14 @@ abstract class DioMixin implements Dio {
         );
       }
       throw dioException;
+    } finally {
+      tokenBindings.release();
     }
   }
 
   Future<Response<dynamic>> _dispatchRequest<T>(
     RequestOptions reqOpt, {
-    required RequestOptions entryOptions,
+    required _CancelTokenBindings tokenBindings,
     CancelToken? callerCancelToken,
   }) async {
     final cancelToken = reqOpt.cancelToken;
@@ -708,12 +714,14 @@ abstract class DioMixin implements Dio {
       );
       final statusOk = reqOpt.validateStatus(responseBody.statusCode);
       if (statusOk || reqOpt.receiveDataWhenStatusError == true) {
+        tokenBindings.retain();
         responseBody.stream = handleResponseStream(
           reqOpt,
           responseBody,
           cancelFuture: cancelFuture?.then(
-            (e) => _cancelErrorFor(e, reqOpt, entryOptions),
+            (e) => _cancelErrorFor(e, reqOpt),
           ),
+          onDone: tokenBindings.release,
         );
 
         Object? data = await transformer.transformResponse(
@@ -858,7 +866,6 @@ abstract class DioMixin implements Dio {
     CancelToken? cancelToken,
     Future<T> future, {
     RequestOptions? requestOptions,
-    RequestOptions? entryOptions,
   }) {
     if (cancelToken == null) {
       return future;
@@ -868,7 +875,7 @@ abstract class DioMixin implements Dio {
       cancelToken.whenCancel.then(
         (e) => throw requestOptions == null
             ? e
-            : _cancelErrorFor(e, requestOptions, entryOptions),
+            : _cancelErrorFor(e, requestOptions),
       ),
     ]);
   }
@@ -947,22 +954,56 @@ abstract class DioMixin implements Dio {
   }
 }
 
+/// The options a request started with, by the options that an interceptor
+/// replaced them with. The reference is weak so that a response does not keep
+/// the replaced options, and their data, alive.
+final _entryOptions = Expando<WeakReference<RequestOptions>>();
+
 /// Returns the cancellation [error] with the options of the cancelled request.
 ///
 /// A [CancelToken] can be shared between requests or installed by an
 /// interceptor, so its error does not always describe the current request.
 /// The same instance is returned when the error already belongs to it, either
-/// through its [options] or the [entryOptions] that an interceptor replaced.
-DioException _cancelErrorFor(
-  DioException error,
-  RequestOptions options,
-  RequestOptions? entryOptions,
-) {
+/// through its [options] or the ones that an interceptor replaced.
+DioException _cancelErrorFor(DioException error, RequestOptions options) {
   if (identical(error.requestOptions, options) ||
-      identical(error.requestOptions, entryOptions)) {
+      identical(error.requestOptions, _entryOptions[options]?.target)) {
     return error;
   }
   return error.copyWith(requestOptions: options);
+}
+
+/// Lets tokens without a request, such as the ones installed by interceptors,
+/// describe a request until it settles.
+///
+/// These tokens can outlive many requests, so they must not keep the options
+/// of a settled one, and its data, alive.
+class _CancelTokenBindings {
+  final _options = Map<CancelToken, RequestOptions>.identity();
+  int _users = 1;
+
+  void bind(CancelToken? cancelToken, RequestOptions options) {
+    if (cancelToken != null && cancelToken.requestOptions == null) {
+      cancelToken.requestOptions = options;
+      _options[cancelToken] = options;
+    }
+  }
+
+  /// Keeps the bindings until another [release], for a response body that is
+  /// still being read after the request has returned.
+  void retain() => _users++;
+
+  void release() {
+    if (--_users > 0) {
+      return;
+    }
+    _options.forEach((cancelToken, options) {
+      if (identical(cancelToken.requestOptions, options)) {
+        cancelToken.requestOptions = null;
+      }
+    });
+    _options.clear();
+  }
 }
 
 /// A null-check function for function parameters in Null Safety enabled code.

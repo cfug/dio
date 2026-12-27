@@ -16,15 +16,20 @@ import '../options.dart';
 ///   (suspended while the consumer is paused)
 /// - [options.onReceiveProgress] progress for received chunks
 /// - [cancelFuture] (or [options.cancelToken]) for cancellation while receiving
+/// - [onDone] when the consumer has finished or cancelled the returned stream
 Stream<Uint8List> handleResponseStream(
   RequestOptions options,
   ResponseBody response, {
   Future<DioException>? cancelFuture,
+  void Function()? onDone,
   @visibleForTesting void Function()? onReceiveTimeoutWatchCancelled,
 }) {
   final source = response.stream;
   late StreamSubscription<List<int>> responseSubscription;
   final responseSink = StreamController<Uint8List>();
+  if (onDone != null) {
+    responseSink.done.whenComplete(onDone);
+  }
 
   late int totalLength;
   int receivedLength = 0;
