@@ -172,6 +172,10 @@ class BaseOptions extends _RequestConfig with OptionsMixin {
     String? method,
     String? baseUrl,
     Map<String, dynamic>? queryParameters,
+    @Deprecated(
+      'BaseOptions has no path, so this value is ignored. '
+      'Remove the argument. This will be removed in 6.0.0',
+    )
     String? path,
     Duration? connectTimeout,
     Duration? receiveTimeout,
@@ -565,6 +569,10 @@ class RequestOptions extends _RequestConfig with OptionsMixin {
     super.requestEncoder,
     super.responseDecoder,
     super.listFormat,
+    @Deprecated(
+      'Has no effect since 5.0.0. '
+      'Remove the argument. This will be removed in 6.0.0',
+    )
     bool? setRequestContentTypeWhenNoPayload,
     StackTrace? sourceStackTrace,
   }) : assert(connectTimeout == null || !connectTimeout.isNegative) {
@@ -601,6 +609,10 @@ class RequestOptions extends _RequestConfig with OptionsMixin {
     RequestEncoder? requestEncoder,
     ResponseDecoder? responseDecoder,
     ListFormat? listFormat,
+    @Deprecated(
+      'Has no effect since 5.0.0. '
+      'Remove the argument. This will be removed in 6.0.0',
+    )
     bool? setRequestContentTypeWhenNoPayload,
   }) {
     final contentTypeInHeader = headers != null &&
