@@ -419,6 +419,16 @@ abstract class DioMixin implements Dio {
     final entryOptions = requestOptions;
     final callerCancelToken = requestOptions.cancelToken;
 
+    Future<R> listenCancel<R>(CancelToken? cancelToken, Future<R> future) {
+      cancelToken?.requestOptions ??= requestOptions;
+      return listenCancelForAsyncTask(
+        cancelToken,
+        future,
+        requestOptions: requestOptions,
+        entryOptions: entryOptions,
+      );
+    }
+
     if (T != dynamic &&
         !(requestOptions.responseType == ResponseType.bytes ||
             requestOptions.responseType == ResponseType.stream)) {
@@ -437,7 +447,7 @@ abstract class DioMixin implements Dio {
       return (dynamic incomingState) {
         final state = incomingState as InterceptorState;
         if (state.type == InterceptorResultType.next) {
-          return listenCancelForAsyncTask(
+          return listenCancel(
             requestOptions.cancelToken,
             Future(() async {
               final options = state.data as RequestOptions;
@@ -468,7 +478,7 @@ abstract class DioMixin implements Dio {
         final state = incomingState as InterceptorState;
         if (state.type == InterceptorResultType.next ||
             state.type == InterceptorResultType.resolveCallFollowing) {
-          return listenCancelForAsyncTask(
+          return listenCancel(
             requestOptions.cancelToken,
             Future(() async {
               final response = state.data as Response;
@@ -531,7 +541,7 @@ abstract class DioMixin implements Dio {
               (requestOptions.cancelToken?.isCancelled ?? false)) {
             return handleError();
           }
-          return listenCancelForAsyncTask(
+          return listenCancel(
             requestOptions.cancelToken,
             Future(handleError),
           );
@@ -573,11 +583,15 @@ abstract class DioMixin implements Dio {
                 ? null
                 : options.cancelToken;
         try {
-          final response = await listenCancelForAsyncTask(
+          final response = await listenCancel(
             replacementToken,
-            listenCancelForAsyncTask(
+            listenCancel(
               boundCallerToken,
-              _dispatchRequest<T>(options, callerCancelToken: boundCallerToken),
+              _dispatchRequest<T>(
+                options,
+                entryOptions: entryOptions,
+                callerCancelToken: boundCallerToken,
+              ),
             ),
           );
           handler.resolve(response, true);
@@ -643,6 +657,7 @@ abstract class DioMixin implements Dio {
 
   Future<Response<dynamic>> _dispatchRequest<T>(
     RequestOptions reqOpt, {
+    required RequestOptions entryOptions,
     CancelToken? callerCancelToken,
   }) async {
     final cancelToken = reqOpt.cancelToken;
@@ -696,7 +711,9 @@ abstract class DioMixin implements Dio {
         responseBody.stream = handleResponseStream(
           reqOpt,
           responseBody,
-          cancelFuture: cancelFuture,
+          cancelFuture: cancelFuture?.then(
+            (e) => _cancelErrorFor(e, reqOpt, entryOptions),
+          ),
         );
 
         Object? data = await transformer.transformResponse(
@@ -839,12 +856,21 @@ abstract class DioMixin implements Dio {
   @internal
   static Future<T> listenCancelForAsyncTask<T>(
     CancelToken? cancelToken,
-    Future<T> future,
-  ) {
+    Future<T> future, {
+    RequestOptions? requestOptions,
+    RequestOptions? entryOptions,
+  }) {
     if (cancelToken == null) {
       return future;
     }
-    return Future.any([future, cancelToken.whenCancel.then((e) => throw e)]);
+    return Future.any([
+      future,
+      cancelToken.whenCancel.then(
+        (e) => throw requestOptions == null
+            ? e
+            : _cancelErrorFor(e, requestOptions, entryOptions),
+      ),
+    ]);
   }
 
   @internal
@@ -919,6 +945,24 @@ abstract class DioMixin implements Dio {
     dio.transformer = transformer ?? this.transformer;
     return dio;
   }
+}
+
+/// Returns the cancellation [error] with the options of the cancelled request.
+///
+/// A [CancelToken] can be shared between requests or installed by an
+/// interceptor, so its error does not always describe the current request.
+/// The same instance is returned when the error already belongs to it, either
+/// through its [options] or the [entryOptions] that an interceptor replaced.
+DioException _cancelErrorFor(
+  DioException error,
+  RequestOptions options,
+  RequestOptions? entryOptions,
+) {
+  if (identical(error.requestOptions, options) ||
+      identical(error.requestOptions, entryOptions)) {
+    return error;
+  }
+  return error.copyWith(requestOptions: options);
 }
 
 /// A null-check function for function parameters in Null Safety enabled code.

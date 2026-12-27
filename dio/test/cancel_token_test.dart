@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Directory;
 import 'dart:typed_data' show Uint8List;
 
 import 'package:dio/dio.dart';
@@ -113,6 +114,97 @@ void main() {
       );
       expect(walkThroughHandlers, isFalse);
     });
+
+    test('a token installed by an interceptor reports its request', () async {
+      final token = CancelToken();
+      final entered = Completer<void>();
+      final dio = Dio(BaseOptions(baseUrl: 'https://example.com'))
+        ..interceptors.addAll([
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              options.cancelToken = token;
+              handler.next(options);
+            },
+          ),
+          InterceptorsWrapper(
+            onRequest: (_, __) => entered.complete(),
+          ),
+        ]);
+      addTearDown(() => dio.close(force: true));
+
+      final result = dio.get<void>('/a');
+      await entered.future;
+      token.cancel('session ended');
+
+      await expectLater(
+        result.timeout(const Duration(seconds: 1)),
+        throwsDioException(
+          DioExceptionType.cancel,
+          matcher: isA<DioException>().having(
+            (e) => e.requestOptions.uri.toString(),
+            'uri',
+            'https://example.com/a',
+          ),
+        ),
+      );
+    });
+
+    for (final source in ['caller', 'interceptor']) {
+      test('requests sharing a token from the $source report themselves',
+          () async {
+        const paths = ['/a', '/b'];
+        final token = CancelToken();
+        final entered = Completer<void>();
+        final pendingPaths = <String>[];
+        final interceptedPaths = <String>[];
+        final dio = Dio(BaseOptions(baseUrl: 'https://example.com'))
+          ..interceptors.addAll([
+            InterceptorsWrapper(
+              onRequest: (options, handler) {
+                options.cancelToken = token;
+                handler.next(options);
+              },
+              onError: (error, handler) {
+                interceptedPaths.add(error.requestOptions.path);
+                handler.next(error);
+              },
+            ),
+            InterceptorsWrapper(
+              onRequest: (options, _) {
+                pendingPaths.add(options.path);
+                if (pendingPaths.length == paths.length) {
+                  entered.complete();
+                }
+              },
+            ),
+          ]);
+        addTearDown(() => dio.close(force: true));
+
+        final errors = Future.wait([
+          for (final path in paths)
+            dio
+                .get<void>(
+                  path,
+                  cancelToken: source == 'caller' ? token : null,
+                )
+                .then<Object?>((_) => null, onError: (Object e) => e),
+        ]);
+        await entered.future;
+        token.cancel('session ended');
+
+        expect(
+          await errors.timeout(const Duration(seconds: 1)),
+          [
+            for (final path in paths)
+              isA<DioException>()
+                  .having((e) => e.type, 'type', DioExceptionType.cancel)
+                  .having((e) => e.error, 'error', 'session ended')
+                  .having((e) => e.requestOptions.path, 'path', path),
+          ],
+        );
+        expect(interceptedPaths, unorderedEquals(paths));
+      });
+    }
 
     test('an in-place replacement token cancels a pending interceptor',
         () async {
@@ -344,6 +436,90 @@ void main() {
 
       verifyNever(client.openUrl(any, any));
     });
+
+    test('response streams sharing a token report their own request', () async {
+      const paths = ['/a', '/b'];
+      final token = CancelToken();
+      final streams = <Stream<Uint8List>>[];
+      for (final path in paths) {
+        final source = StreamController<Uint8List>();
+        final dio = Dio(BaseOptions(baseUrl: 'https://example.com'))
+          ..httpClientAdapter = _ResponseAdapter(
+            ResponseBody(source.stream, 200),
+          );
+        addTearDown(() => dio.close(force: true));
+        addTearDown(() {
+          unawaited(source.close());
+        });
+        final response = await dio.get<ResponseBody>(
+          path,
+          cancelToken: token,
+          options: Options(responseType: ResponseType.stream),
+        );
+        streams.add(response.data!.stream);
+      }
+      token.cancel('stop reading');
+
+      for (var i = 0; i < paths.length; i++) {
+        await expectLater(
+          streams[i],
+          emitsError(
+            isA<DioException>()
+                .having((e) => e.error, 'error', 'stop reading')
+                .having((e) => e.requestOptions.path, 'path', paths[i]),
+          ),
+        );
+      }
+    });
+
+    test(
+      'downloads sharing a token report their own request',
+      () async {
+        const paths = ['/a', '/b'];
+        final token = CancelToken();
+        final directory = Directory.systemTemp.createTempSync('dio_cancel_');
+        addTearDown(() => directory.deleteSync(recursive: true));
+        final started = <Future<void>>[];
+        final errors = <Future<Object?>>[];
+        for (final path in paths) {
+          final source = StreamController<Uint8List>()
+            ..add(Uint8List.fromList([1]));
+          final received = Completer<void>();
+          started.add(received.future);
+          final dio = Dio(BaseOptions(baseUrl: 'https://example.com'))
+            ..httpClientAdapter = _ResponseAdapter(
+              ResponseBody(source.stream, 200),
+            );
+          addTearDown(() => dio.close(force: true));
+          addTearDown(() {
+            unawaited(source.close());
+          });
+          errors.add(
+            dio
+                .download(
+                  path,
+                  '${directory.path}$path',
+                  cancelToken: token,
+                  onReceiveProgress: (_, __) => received.complete(),
+                )
+                .then<Object?>((_) => null, onError: (Object e) => e),
+          );
+        }
+        await Future.wait(started);
+        token.cancel('stop downloading');
+
+        expect(
+          await Future.wait(errors).timeout(const Duration(seconds: 1)),
+          [
+            for (final path in paths)
+              isA<DioException>()
+                  .having((e) => e.error, 'error', 'stop downloading')
+                  .having((e) => e.requestOptions.path, 'path', path),
+          ],
+        );
+      },
+      testOn: 'vm',
+    );
 
     for (final cancelCaller in [true, false]) {
       test(

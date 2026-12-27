@@ -190,6 +190,10 @@ class DioForNative with DioMixin implements Dio {
       await subscription.cancel();
       await closeAndDelete();
     });
-    return DioMixin.listenCancelForAsyncTask(cancelToken, completer.future);
+    return DioMixin.listenCancelForAsyncTask(
+      cancelToken,
+      completer.future,
+      requestOptions: response.requestOptions,
+    );
   }
 }

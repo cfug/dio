@@ -37,6 +37,8 @@ See the [Migration Guide][] for the complete breaking changes list.**
   before it completes (e.g. `break` in `await for`), and no longer close an
   already released response again when the request is cancelled afterwards.
 - Add an opt-in way for interceptors to propagate a custom exception type to the caller via `DioException.custom(...)` and `handler.rejectCustom(...)`, so `on MyException catch (e)` matches at the await boundary instead of always seeing `DioException`.
+- Report the cancelled request in cancellation errors when a `CancelToken` is
+  shared between requests or installed by an interceptor.
 
 ## 5.11.1
 
