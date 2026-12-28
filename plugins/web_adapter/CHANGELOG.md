@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+*None.*
+
+## 2.2.3
+
 - Fix uncaught cancellations and connection timeouts while reading a request
   body on the web.
 - Stop the connect and receive timeout timers once a request has ended.
