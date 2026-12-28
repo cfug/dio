@@ -5,33 +5,46 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
-- Release response resources and stop receive timeouts when a streamed response
-  consumer cancels its subscription or stops reading with `first` or `take`.
+- Fix doc comments that linked to `HttpAdapter`, `RequestInterceptor`,
+  `ResponseInterceptor` and `Dio.Transformer`, which do not exist.
+
+## 5.12.0
+
+- Add an opt-in way for interceptors to throw a custom exception type to the
+  caller, via `DioException.custom(...)` and `handler.rejectCustom(...)`, so
+  `on MyException catch (e)` matches at the `await` instead of always seeing a
+  `DioException`.
+- Fix `receiveTimeout` firing on a healthy response while the consumer of its
+  stream is paused, for example while an `await for` body awaits. Since 5.11.1
+  the pause also paused the source, so no chunk arrived to reset the timer.
+- Fix requests being dispatched after a cancellation that arrived during
+  request encoding.
+- Fix the caller waiting forever when a cancel token set by an interceptor
+  through `copyWith` is cancelled while the request is in flight. Either the
+  caller's token or the replacement token now aborts the request and releases
+  the underlying response.
+- Include the request method and path in the `StateError` thrown when an
+  interceptor handler is completed twice.
+- Release the response when the consumer of a streamed response cancels its
+  subscription or stops reading early (`first`, `take`, or `break` in
+  `await for`), instead of leaving the adapter subscribed until the receive
+  timeout or the end of the response.
 - Fix `RequestOptions.uri` appending `queryParameters` after an existing
   `#fragment` in `path`, which put the query text inside the fragment so the
   server never received it as a query string. The query is now inserted
   before the fragment, per RFC 3986 §3.
-- Fix the `queryParameters` doc of `BaseOptions` and `RequestOptions`,
-  which said list values default to `ListFormat.multiCompatible`.
-  They are encoded with `listFormat`, which defaults to `ListFormat.multi`.
 - Fix `IOHttpClientAdapter` leaking a pooled connection when `connectTimeout`
   fires while the request is still waiting for a connection. With
   `HttpClient.maxConnectionsPerHost` set, the leaked connections could occupy
-  every slot of a host, making all later requests to it fail with
+  every slot of a host, so later requests to it failed with
   `connectionTimeout` until the client was recreated.
-- Fix doc comments that linked to `HttpAdapter`, `RequestInterceptor`,
-  `ResponseInterceptor` and `Dio.Transformer`, which do not exist.
-- Run certificate pinning and TLS exception tests against local HTTPS servers
-  instead of relying on badssl.com availability.
-- Fix `ListFormat.tsv` joining values with a literal `\t` (a backslash and a `t`)
-  instead of a tab character.
-- Fix `receiveTimeout` firing on a healthy response while the consumer of its
-  stream is paused, for example while an `await for` body awaits. Since 5.11.1
-  the pause also paused the source, so no chunk arrived to reset the timer.
-- Release the response when the consumer of its stream cancels the subscription
-  before it completes (e.g. `break` in `await for`), and no longer close an
-  already released response again when the request is cancelled afterwards.
-- Add an opt-in way for interceptors to propagate a custom exception type to the caller via `DioException.custom(...)` and `handler.rejectCustom(...)`, so `on MyException catch (e)` matches at the await boundary instead of always seeing `DioException`.
+- Fix `ListFormat.tsv` joining values with a literal `\t` (a backslash and a
+  `t`) instead of a tab character.
+- Fix the `queryParameters` documentation of `BaseOptions` and
+  `RequestOptions`: list values follow `listFormat`, whose default is
+  `ListFormat.multi`, not `ListFormat.multiCompatible`.
+- Run the certificate pinning and TLS exception tests against local HTTPS
+  servers instead of badssl.com.
 
 ## 5.11.1
 

@@ -15,10 +15,11 @@ import '../options.dart';
 /// - [options.receiveTimeout] between received chunks
 ///   (suspended while the consumer is paused)
 /// - [options.onReceiveProgress] progress for received chunks
-/// - [options.cancelToken] for cancellation while receiving
+/// - [cancelFuture] (or [options.cancelToken]) for cancellation while receiving
 Stream<Uint8List> handleResponseStream(
   RequestOptions options,
   ResponseBody response, {
+  Future<DioException>? cancelFuture,
   @visibleForTesting void Function()? onReceiveTimeoutWatchCancelled,
 }) {
   final source = response.stream;
@@ -119,7 +120,7 @@ Stream<Uint8List> handleResponseStream(
     cancelOnError: true,
   );
 
-  options.cancelToken?.whenCancel.whenComplete(() {
+  (cancelFuture ?? options.cancelToken?.whenCancel)?.then((error) {
     // Released already by a timeout, an error, or the consumer.
     if (responseSink.isClosed) {
       return;
@@ -128,7 +129,7 @@ Stream<Uint8List> handleResponseStream(
     // Close the response stream upon a cancellation.
     response.close();
     responseSubscription.cancel();
-    responseSink.addErrorAndClose(options.cancelToken!.cancelError!);
+    responseSink.addErrorAndClose(error);
   });
   return responseSink.stream;
 }
