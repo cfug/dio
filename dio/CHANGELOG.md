@@ -5,7 +5,9 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
-*None.*
+- Fix `Response.toString()` throwing when `data` is a map that JSON cannot
+  encode, for example one containing a `DateTime`. With
+  `LogInterceptor(responseBody: true)`, this made successful requests fail.
 
 ## 5.12.0
 

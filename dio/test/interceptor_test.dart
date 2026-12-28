@@ -1239,6 +1239,35 @@ void main() {
   });
 
   group('LogInterceptor', () {
+    test('logs response maps that JSON cannot encode', () async {
+      final dio = Dio();
+      dio.options.baseUrl = MockAdapter.mockBase;
+      dio.httpClientAdapter = MockAdapter();
+
+      final data = {'createdAt': DateTime.utc(2026)};
+      final logs = <String>[];
+      dio.interceptors
+        ..add(
+          InterceptorsWrapper(
+            onResponse: (response, handler) {
+              response.data = data;
+              handler.next(response);
+            },
+          ),
+        )
+        ..add(
+          LogInterceptor(
+            responseBody: true,
+            logPrint: (o) => logs.add(o.toString()),
+          ),
+        );
+
+      final response = await dio.get('/test');
+
+      expect(response.data, same(data));
+      expect(logs, contains(data.toString()));
+    });
+
     test('requestUrl controls URL logging in requests', () async {
       final dio = Dio();
       dio.options.baseUrl = MockAdapter.mockBase;

@@ -70,7 +70,12 @@ class Response<T> {
   String toString() {
     if (data is Map) {
       // Log encoded maps for better readability.
-      return json.encode(data);
+      try {
+        return json.encode(data);
+      } on JsonUnsupportedObjectError {
+        // Interceptors and transformers can produce maps JSON can't encode.
+        return data.toString();
+      }
     }
     return data.toString();
   }
