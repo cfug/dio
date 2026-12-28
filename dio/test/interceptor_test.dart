@@ -1268,6 +1268,45 @@ void main() {
       expect(logs, contains(data.toString()));
     });
 
+    test('keeps the original error when its response map is unencodable',
+        () async {
+      final dio = Dio();
+      dio.options.baseUrl = MockAdapter.mockBase;
+      dio.httpClientAdapter = MockAdapter();
+
+      final data = {'expiredAt': DateTime.utc(2026)};
+      final logs = <String>[];
+      late final DioException original;
+      dio.interceptors
+        ..add(
+          InterceptorsWrapper(
+            onError: (error, handler) {
+              original = error;
+              error.response!.data = data;
+              handler.next(error);
+            },
+          ),
+        )
+        ..add(
+          LogInterceptor(
+            responseBody: true,
+            logPrint: (o) => logs.add(o.toString()),
+          ),
+        );
+
+      await expectLater(
+        dio.get('/test-auth'),
+        throwsA(
+          isA<DioException>()
+              .having((e) => identical(e, original), 'is original', isTrue)
+              .having((e) => e.type, 'type', DioExceptionType.badResponse)
+              .having((e) => e.response?.statusCode, 'statusCode', 401)
+              .having((e) => e.response?.data, 'data', same(data)),
+        ),
+      );
+      expect(logs, contains(data.toString()));
+    });
+
     test('requestUrl controls URL logging in requests', () async {
       final dio = Dio();
       dio.options.baseUrl = MockAdapter.mockBase;
