@@ -5,6 +5,10 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
+*None.*
+
+## 5.12.0
+
 - Add an opt-in way for interceptors to throw a custom exception type to the
   caller, via `DioException.custom(...)` and `handler.rejectCustom(...)`, so
   `on MyException catch (e)` matches at the `await` instead of always seeing a
