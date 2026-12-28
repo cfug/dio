@@ -5,7 +5,8 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
-*None.*
+- Fix the caller's cancel token having no effect on a pending response or error
+  interceptor after another interceptor replaced it through `copyWith`.
 
 ## 5.12.0
 

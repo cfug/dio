@@ -263,6 +263,52 @@ void main() {
       );
     }
 
+    for (final stage in ['response', 'error']) {
+      for (final cancelCaller in [false, true]) {
+        test(
+          'copyWith lets the ${cancelCaller ? 'caller' : 'replacement'} '
+          'token cancel a pending $stage interceptor',
+          () async {
+            final callerToken = CancelToken();
+            final replacementToken = CancelToken();
+            final entered = Completer<void>();
+            final dio = Dio()
+              ..httpClientAdapter = _ResponseAdapter(
+                ResponseBody.fromString('ok', stage == 'error' ? 500 : 200),
+              )
+              ..interceptors.addAll([
+                InterceptorsWrapper(
+                  onRequest: (options, handler) => handler.next(
+                    options.copyWith(cancelToken: replacementToken),
+                  ),
+                ),
+                InterceptorsWrapper(
+                  onResponse: stage == 'response'
+                      ? (_, __) => entered.complete()
+                      : null,
+                  onError:
+                      stage == 'error' ? (_, __) => entered.complete() : null,
+                ),
+              ]);
+            addTearDown(() => dio.close(force: true));
+
+            final result = dio.get<String>(
+              'https://example.com',
+              cancelToken: callerToken,
+            );
+            await entered.future;
+            final token = cancelCaller ? callerToken : replacementToken;
+            token.cancel('request stopped');
+
+            await expectLater(
+              result.timeout(const Duration(seconds: 1)),
+              throwsA(same(token.cancelError)),
+            );
+          },
+        );
+      }
+    }
+
     test(
       'caller cancellation survives request interceptor token replacement',
       () async {
