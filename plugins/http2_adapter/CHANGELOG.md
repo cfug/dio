@@ -5,9 +5,13 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
-- Fix crash on 1xx informational responses (e.g. `103 Early Hints`): 
-  A malformed 1xx response carrying END_STREAM now fails fast with
-  a `connectionError` instead of hanging until `receiveTimeout`.
+*None.*
+
+## 2.9.1
+
+- Fix a crash on 1xx informational responses (such as `103 Early Hints`): a
+  malformed 1xx response carrying `END_STREAM` now fails fast with a
+  `connectionError` instead of hanging until `receiveTimeout`.
 
 ## 2.9.0
 
