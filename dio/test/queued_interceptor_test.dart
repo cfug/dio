@@ -198,6 +198,65 @@ void main() {
     expect(errorCount, 2);
   });
 
+  test('implements QueuedInterceptor sees a successful request', () async {
+    final interceptor = _ImplementsQueuedInterceptor();
+    final dio = Dio()
+      ..httpClientAdapter = _MockAdapter()
+      ..interceptors.add(interceptor);
+
+    final response = await dio.get<dynamic>('https://example.com/a');
+
+    expect(response.statusCode, 200);
+    expect(interceptor.events, ['request /a', 'response /a']);
+  });
+
+  test('implements QueuedInterceptor sees a failed request', () async {
+    final interceptor = _ImplementsQueuedInterceptor();
+    final dio = Dio()
+      ..httpClientAdapter = _FailingMockAdapter()
+      ..interceptors.add(interceptor);
+
+    await expectLater(
+      dio.get<dynamic>('https://example.com/a'),
+      throwsA(
+        isA<DioException>()
+            .having((e) => e.message, 'message', 'Mock request failed'),
+      ),
+    );
+    expect(interceptor.events, ['request /a', 'error /a']);
+  });
+
+  test('implements QueuedInterceptor runs concurrent callbacks one at a time',
+      () async {
+    final firstStarted = Completer<void>();
+    final releaseFirst = Completer<void>();
+    final interceptor = _ImplementsQueuedInterceptor(
+      beforeRequest: (options) async {
+        if (options.uri.path == '/a') {
+          firstStarted.complete();
+          await releaseFirst.future;
+        }
+      },
+    );
+    final dio = Dio()
+      ..httpClientAdapter = _MockAdapter()
+      ..interceptors.add(interceptor);
+
+    final first = dio.get<dynamic>('https://example.com/a');
+    await firstStarted.future;
+    final second = dio.get<dynamic>('https://example.com/b');
+    // Long enough for the second request to reach the interceptor.
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(interceptor.events, ['request /a']);
+
+    releaseFirst.complete();
+    await Future.wait([first, second]);
+    expect(
+      interceptor.events.where((e) => e.startsWith('request')),
+      ['request /a', 'request /b'],
+    );
+  });
+
   test('Reproduces issue #2138 scenario with QueuedInterceptor', () async {
     final dio = Dio();
 
@@ -408,5 +467,41 @@ class _AsyncRequestErrorQueuedInterceptor extends QueuedInterceptor {
       throw StateError('Async request error');
     }
     handler.next(options);
+  }
+}
+
+/// A class that **implements** [QueuedInterceptor] rather than extending it,
+/// so it has none of the class's private members.
+///
+/// Regression guard for https://github.com/cfug/dio/issues/2663.
+class _ImplementsQueuedInterceptor implements QueuedInterceptor {
+  _ImplementsQueuedInterceptor({this.beforeRequest});
+
+  final Future<void> Function(RequestOptions options)? beforeRequest;
+  final events = <String>[];
+
+  @override
+  Future<void> onRequest(
+    RequestOptions options,
+    RequestInterceptorHandler handler,
+  ) async {
+    events.add('request ${options.uri.path}');
+    await beforeRequest?.call(options);
+    handler.next(options);
+  }
+
+  @override
+  void onResponse(
+    Response<dynamic> response,
+    ResponseInterceptorHandler handler,
+  ) {
+    events.add('response ${response.requestOptions.uri.path}');
+    handler.next(response);
+  }
+
+  @override
+  void onError(DioException err, ErrorInterceptorHandler handler) {
+    events.add('error ${err.requestOptions.uri.path}');
+    handler.next(err);
   }
 }
