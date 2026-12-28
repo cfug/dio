@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+*None.*
+
+## 1.8.1
+
 - Release native request resources when a consumer stops reading a response
   early. This needs dio 5.12.0 or later, which closes the response in that
   case.
