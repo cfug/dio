@@ -310,6 +310,53 @@ void main() {
     }
 
     test(
+      'copyWith keeps a custom exception made from the caller cancellation',
+      () async {
+        final callerToken = CancelToken();
+        final entered = Completer<void>();
+        final error = StateError('request stopped');
+        final received = <Object?>[];
+        final dio = Dio()
+          ..httpClientAdapter = _ResponseAdapter(
+            ResponseBody.fromString('ok', 200),
+          )
+          ..interceptors.addAll([
+            InterceptorsWrapper(
+              onRequest: (options, handler) => handler.next(
+                options.copyWith(cancelToken: CancelToken()),
+              ),
+            ),
+            InterceptorsWrapper(onResponse: (_, __) => entered.complete()),
+            InterceptorsWrapper(
+              onError: (err, handler) => handler.next(
+                DioException.custom(error, requestOptions: err.requestOptions),
+              ),
+            ),
+            InterceptorsWrapper(
+              onError: (err, handler) {
+                received.add(err.error);
+                handler.next(err);
+              },
+            ),
+          ]);
+        addTearDown(() => dio.close(force: true));
+
+        final result = dio.get<String>(
+          'https://example.com',
+          cancelToken: callerToken,
+        );
+        await entered.future;
+        callerToken.cancel();
+
+        await expectLater(
+          result.timeout(const Duration(seconds: 1)),
+          throwsA(same(error)),
+        );
+        expect(received, [same(error)]);
+      },
+    );
+
+    test(
       'caller cancellation survives request interceptor token replacement',
       () async {
         final client = MockHttpClient();
