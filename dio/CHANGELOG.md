@@ -5,7 +5,9 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
-*None.*
+- Fix every request failing with a `NoSuchMethodError` when an interceptor
+  `implements QueuedInterceptor` instead of extending it. Its callbacks are
+  now queued like those of a subclass.
 
 ## 5.12.0
 

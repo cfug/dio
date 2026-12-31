@@ -591,16 +591,29 @@ class _TaskQueue<T, V extends _BaseHandler> {
 /// when running concurrent requests. These queues run in parallel,
 /// new requests can be initiated before previous have been completed.
 class QueuedInterceptor extends Interceptor {
-  final _requestQueue = _TaskQueue<RequestOptions, RequestInterceptorHandler>();
-  final _responseQueue = _TaskQueue<Response, ResponseInterceptorHandler>();
-  final _errorQueue = _TaskQueue<DioException, ErrorInterceptorHandler>();
+  // The queues are driven by [_QueuedDispatch], not by members of this class:
+  // a class that `implements QueuedInterceptor` has none of its private members.
+}
+
+/// The queues of each [QueuedInterceptor], by instance.
+final _interceptorQueues = Expando<_InterceptorQueues>();
+
+class _InterceptorQueues {
+  final request = _TaskQueue<RequestOptions, RequestInterceptorHandler>();
+  final response = _TaskQueue<Response, ResponseInterceptorHandler>();
+  final error = _TaskQueue<DioException, ErrorInterceptorHandler>();
+}
+
+extension _QueuedDispatch on QueuedInterceptor {
+  _InterceptorQueues get _queues =>
+      _interceptorQueues[this] ??= _InterceptorQueues();
 
   Object? _handleRequest(
     RequestOptions options,
     RequestInterceptorHandler handler,
   ) {
     _handleQueue(
-      _requestQueue,
+      _queues.request,
       options,
       handler,
       (RequestOptions data, RequestInterceptorHandler h) =>
@@ -618,7 +631,7 @@ class QueuedInterceptor extends Interceptor {
     ResponseInterceptorHandler handler,
   ) {
     _handleQueue(
-      _responseQueue,
+      _queues.response,
       response,
       handler,
       (Response<dynamic> data, ResponseInterceptorHandler h) =>
@@ -640,7 +653,7 @@ class QueuedInterceptor extends Interceptor {
     ErrorInterceptorHandler handler,
   ) {
     _handleQueue(
-      _errorQueue,
+      _queues.error,
       error,
       handler,
       (DioException data, ErrorInterceptorHandler h) =>
