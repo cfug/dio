@@ -219,16 +219,27 @@ class CookieManager extends Interceptor {
     // users will be available to handle cookies themselves.
     final redirected = statusCode >= 300 && statusCode < 400;
     if (redirected && locations.isNotEmpty) {
-      final originalUri = response.realUri;
-      await Future.wait(
-        locations.map(
-          (location) => cookieJar.saveFromResponse(
-            // Resolves the location based on the current Uri.
-            originalUri.resolve(location),
-            cookies,
+      final sameOriginLocations = <Uri>[];
+      for (final location in locations) {
+        final targetUri = realUri.resolve(location);
+        if (_isSameOrigin(realUri, targetUri) && targetUri != realUri) {
+          sameOriginLocations.add(targetUri);
+        }
+      }
+      if (sameOriginLocations.isNotEmpty) {
+        await Future.wait(
+          sameOriginLocations.map(
+            (targetUri) => cookieJar.saveFromResponse(targetUri, cookies),
           ),
-        ),
-      );
+        );
+      }
     }
+  }
+
+  static bool _isSameOrigin(Uri a, Uri b) {
+    return a.scheme.toLowerCase() == b.scheme.toLowerCase() &&
+        a.host.isNotEmpty &&
+        a.host.toLowerCase() == b.host.toLowerCase() &&
+        a.port == b.port;
   }
 }

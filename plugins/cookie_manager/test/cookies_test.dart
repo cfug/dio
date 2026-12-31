@@ -368,7 +368,7 @@ void main() {
 
     test('can be saved to the location', () async {
       final cookieJar = CookieJar();
-      final dio = Dio()
+      final dio = Dio(BaseOptions(baseUrl: 'https://example.com'))
         ..httpClientAdapter = _RedirectAdapter()
         ..interceptors.add(CookieManager(cookieJar))
         ..options.followRedirects = false
@@ -394,6 +394,56 @@ void main() {
             );
           },
         ),
+      );
+    });
+
+    test('does not save cookies to cross-origin or scheme-changed locations',
+        () async {
+      final savedUris = <Uri>[];
+      final spyJar = _RecordingCookieJar(savedUris);
+      final spyManager = CookieManager(spyJar);
+
+      final crossOriginResponse = Response(
+        requestOptions: RequestOptions(
+          baseUrl: 'https://evil.com',
+          path: '/bounce',
+        ),
+        statusCode: HttpStatus.found,
+        headers: Headers.fromMap({
+          HttpHeaders.locationHeader: ['https://victim.com/dashboard'],
+          HttpHeaders.setCookieHeader: ['sid=attacker; Path=/'],
+        }),
+      );
+      await spyManager.saveCookies(crossOriginResponse);
+      expect(savedUris, [Uri.parse('https://evil.com/bounce')]);
+
+      savedUris.clear();
+      final schemeUpgradeResponse = Response(
+        requestOptions: RequestOptions(
+          baseUrl: 'http://example.com',
+          path: '/login',
+        ),
+        statusCode: HttpStatus.found,
+        headers: Headers.fromMap({
+          HttpHeaders.locationHeader: ['https://example.com/dashboard'],
+          HttpHeaders.setCookieHeader: ['__Host-sid=evil; Secure; Path=/'],
+        }),
+      );
+      await spyManager.saveCookies(schemeUpgradeResponse);
+      expect(savedUris, [Uri.parse('http://example.com/login')]);
+
+      // Verify end-to-end with a real CookieJar that victim.com stays clean.
+      final realJar = CookieJar();
+      final realManager = CookieManager(realJar);
+      await realManager.saveCookies(crossOriginResponse);
+      expect(
+        await realJar.loadForRequest(Uri.parse('https://victim.com/dashboard')),
+        isEmpty,
+      );
+      expect(
+        (await realJar.loadForRequest(Uri.parse('https://evil.com/bounce')))
+            .map((c) => c.name),
+        ['sid'],
       );
     });
   });
@@ -639,6 +689,29 @@ void main() {
         DioException(requestOptions: requestOptions, response: response);
     await cookieManager.onError(error, mockErrorInterceptorHandler);
   });
+}
+
+class _RecordingCookieJar implements CookieJar {
+  _RecordingCookieJar(this.savedUris);
+
+  final List<Uri> savedUris;
+
+  @override
+  final bool ignoreExpires = false;
+
+  @override
+  Future<void> delete(Uri uri, [bool withDomainSharedCookie = false]) async {}
+
+  @override
+  Future<void> deleteAll() async {}
+
+  @override
+  Future<List<Cookie>> loadForRequest(Uri uri) async => [];
+
+  @override
+  Future<void> saveFromResponse(Uri uri, List<Cookie> cookies) async {
+    savedUris.add(uri);
+  }
 }
 
 class _CookieRecordingAdapter implements HttpClientAdapter {
