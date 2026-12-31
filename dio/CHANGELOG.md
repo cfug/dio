@@ -5,7 +5,10 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
-*None.*
+- Deprecate parameters that are accepted but ignored:
+  `setRequestContentTypeWhenNoPayload` on `RequestOptions` and
+  `RequestOptions.copyWith` (removed from `BaseOptions` in 5.0.0, it has had no
+  effect since), and `path` on `BaseOptions.copyWith` (`BaseOptions` has no path).
 
 ## 5.12.0
 
