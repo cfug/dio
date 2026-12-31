@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+*None.*
+
+## 3.5.1
+
 - Prevent `Set-Cookie` headers on `3xx` responses from being saved to cross-origin or scheme-changing `Location` redirect targets.
 - Test empty cookie headers against a local HTTP server instead of gstatic.com.
 
