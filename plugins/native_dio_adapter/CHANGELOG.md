@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-*None.*
+- Forward `RequestOptions.persistentConnection` to the `http` request in
+  `ConversionLayerAdapter`, so clients that support it (such as `IOClient`)
+  no longer always keep the connection alive.
 
 ## 1.8.1
 

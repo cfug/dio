@@ -41,6 +41,22 @@ void main() {
     expect(mock.request?.headers, {'foo': 'bar'});
   });
 
+  test('persistentConnection', () async {
+    for (final persistentConnection in [true, false]) {
+      final mock = ClientMock()
+        ..response = StreamedResponse(const Stream.empty(), 200);
+      final cla = ConversionLayerAdapter(mock);
+
+      await cla.fetch(
+        RequestOptions(path: '', persistentConnection: persistentConnection),
+        null,
+        null,
+      );
+
+      expect(mock.request?.persistentConnection, persistentConnection);
+    }
+  });
+
   test('download stream', () async {
     final mock = ClientMock()
       ..response = StreamedResponse(

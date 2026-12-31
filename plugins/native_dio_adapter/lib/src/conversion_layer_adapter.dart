@@ -124,6 +124,7 @@ class ConversionLayerAdapter implements HttpClientAdapter {
 
     request.followRedirects = options.followRedirects;
     request.maxRedirects = options.maxRedirects;
+    request.persistentConnection = options.persistentConnection;
 
     if (requestStream != null) {
       final completer = Completer<Uint8List>();
