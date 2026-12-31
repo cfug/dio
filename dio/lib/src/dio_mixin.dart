@@ -419,6 +419,17 @@ abstract class DioMixin implements Dio {
     final entryOptions = requestOptions;
     final callerCancelToken = requestOptions.cancelToken;
 
+    final tokenBindings = _CancelTokenBindings();
+
+    Future<R> listenCancel<R>(CancelToken? cancelToken, Future<R> future) {
+      tokenBindings.bind(cancelToken, requestOptions);
+      return listenCancelForAsyncTask(
+        cancelToken,
+        future,
+        requestOptions: requestOptions,
+      );
+    }
+
     if (T != dynamic &&
         !(requestOptions.responseType == ResponseType.bytes ||
             requestOptions.responseType == ResponseType.stream)) {
@@ -437,7 +448,7 @@ abstract class DioMixin implements Dio {
       return (dynamic incomingState) {
         final state = incomingState as InterceptorState;
         if (state.type == InterceptorResultType.next) {
-          return listenCancelForAsyncTask(
+          return listenCancel(
             requestOptions.cancelToken,
             Future(() async {
               final options = state.data as RequestOptions;
@@ -468,7 +479,7 @@ abstract class DioMixin implements Dio {
         final state = incomingState as InterceptorState;
         if (state.type == InterceptorResultType.next ||
             state.type == InterceptorResultType.resolveCallFollowing) {
-          return listenCancelForAsyncTask(
+          return listenCancel(
             requestOptions.cancelToken,
             Future(() async {
               final response = state.data as Response;
@@ -531,7 +542,7 @@ abstract class DioMixin implements Dio {
               (requestOptions.cancelToken?.isCancelled ?? false)) {
             return handleError();
           }
-          return listenCancelForAsyncTask(
+          return listenCancel(
             requestOptions.cancelToken,
             Future(handleError),
           );
@@ -563,6 +574,9 @@ abstract class DioMixin implements Dio {
     future = future.then(
       requestInterceptorWrapper((options, handler) async {
         requestOptions = options;
+        if (!identical(options, entryOptions)) {
+          _entryOptions[options] = WeakReference(entryOptions);
+        }
         // An in-place change to the entry options detaches the caller token.
         final boundCallerToken =
             identical(entryOptions.cancelToken, callerCancelToken)
@@ -573,11 +587,15 @@ abstract class DioMixin implements Dio {
                 ? null
                 : options.cancelToken;
         try {
-          final response = await listenCancelForAsyncTask(
+          final response = await listenCancel(
             replacementToken,
-            listenCancelForAsyncTask(
+            listenCancel(
               boundCallerToken,
-              _dispatchRequest<T>(options, callerCancelToken: boundCallerToken),
+              _dispatchRequest<T>(
+                options,
+                tokenBindings: tokenBindings,
+                callerCancelToken: boundCallerToken,
+              ),
             ),
           );
           handler.resolve(response, true);
@@ -610,17 +628,22 @@ abstract class DioMixin implements Dio {
       future = future.catchError(errorInterceptorWrapper(fun));
     }
     // Normalize errors, converts errors to [DioException].
+    Object? returnedData;
     try {
       final data = await future;
-      return assureResponse<T>(
+      final response = assureResponse<T>(
         data is InterceptorState ? data.data : data,
         requestOptions,
       );
+      returnedData = response.data;
+      return response;
     } catch (e) {
       final isState = e is InterceptorState;
       if (isState) {
         if (e.type == InterceptorResultType.resolve) {
-          return assureResponse<T>(e.data, requestOptions);
+          final response = assureResponse<T>(e.data, requestOptions);
+          returnedData = response.data;
+          return response;
         }
       }
       final dioException = assureDioException(
@@ -637,12 +660,16 @@ abstract class DioMixin implements Dio {
           dioException.stackTrace,
         );
       }
+      returnedData = dioException.response?.data;
       throw dioException;
+    } finally {
+      tokenBindings.settle(returnedData);
     }
   }
 
   Future<Response<dynamic>> _dispatchRequest<T>(
     RequestOptions reqOpt, {
+    required _CancelTokenBindings tokenBindings,
     CancelToken? callerCancelToken,
   }) async {
     final cancelToken = reqOpt.cancelToken;
@@ -693,10 +720,14 @@ abstract class DioMixin implements Dio {
       );
       final statusOk = reqOpt.validateStatus(responseBody.statusCode);
       if (statusOk || reqOpt.receiveDataWhenStatusError == true) {
+        tokenBindings.openBody(responseBody);
         responseBody.stream = handleResponseStream(
           reqOpt,
           responseBody,
-          cancelFuture: cancelFuture,
+          cancelFuture: cancelFuture?.then(
+            (e) => _cancelErrorFor(e, reqOpt),
+          ),
+          onDone: tokenBindings.closeBody,
         );
 
         Object? data = await transformer.transformResponse(
@@ -839,12 +870,20 @@ abstract class DioMixin implements Dio {
   @internal
   static Future<T> listenCancelForAsyncTask<T>(
     CancelToken? cancelToken,
-    Future<T> future,
-  ) {
+    Future<T> future, {
+    RequestOptions? requestOptions,
+  }) {
     if (cancelToken == null) {
       return future;
     }
-    return Future.any([future, cancelToken.whenCancel.then((e) => throw e)]);
+    return Future.any([
+      future,
+      cancelToken.whenCancel.then(
+        (e) => throw requestOptions == null
+            ? e
+            : _cancelErrorFor(e, requestOptions),
+      ),
+    ]);
   }
 
   @internal
@@ -918,6 +957,72 @@ abstract class DioMixin implements Dio {
     dio.httpClientAdapter = httpClientAdapter ?? this.httpClientAdapter;
     dio.transformer = transformer ?? this.transformer;
     return dio;
+  }
+}
+
+/// The options a request started with, by the options that an interceptor
+/// replaced them with. The reference is weak so that a response does not keep
+/// the replaced options, and their data, alive.
+final _entryOptions = Expando<WeakReference<RequestOptions>>();
+
+/// Returns the cancellation [error] with the options of the cancelled request.
+///
+/// A [CancelToken] can be shared between requests or installed by an
+/// interceptor, so its error does not always describe the current request.
+/// The same instance is returned when the error already belongs to it, either
+/// through its [options] or the ones that an interceptor replaced.
+DioException _cancelErrorFor(DioException error, RequestOptions options) {
+  if (identical(error.requestOptions, options) ||
+      identical(error.requestOptions, _entryOptions[options]?.target)) {
+    return error;
+  }
+  return error.copyWith(requestOptions: options);
+}
+
+/// Lets tokens without a request, such as the ones installed by interceptors,
+/// describe a request until it settles.
+///
+/// These tokens can outlive many requests, so they must not keep the options
+/// of a settled one, and its data, alive.
+class _CancelTokenBindings {
+  final _options = Map<CancelToken, RequestOptions>.identity();
+  ResponseBody? _body;
+  bool _settled = false;
+
+  void bind(CancelToken? cancelToken, RequestOptions options) {
+    if (cancelToken != null && cancelToken.requestOptions == null) {
+      cancelToken.requestOptions = options;
+      _options[cancelToken] = options;
+    }
+  }
+
+  void openBody(ResponseBody body) => _body = body;
+
+  void closeBody() {
+    _body = null;
+    if (_settled) {
+      _release();
+    }
+  }
+
+  /// Releases the tokens unless [returnedData], which the caller receives, is
+  /// the response body that is still open. Nobody can finish reading a body
+  /// that was discarded by an error or an interceptor.
+  void settle(Object? returnedData) {
+    _settled = true;
+    if (_body == null || !identical(_body, returnedData)) {
+      _release();
+    }
+  }
+
+  void _release() {
+    _body = null;
+    _options.forEach((cancelToken, options) {
+      if (identical(cancelToken.requestOptions, options)) {
+        cancelToken.requestOptions = null;
+      }
+    });
+    _options.clear();
   }
 }
 

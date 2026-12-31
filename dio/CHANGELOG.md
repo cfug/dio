@@ -5,7 +5,8 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
-*None.*
+- Report the cancelled request in cancellation errors when a `CancelToken` is
+  shared between requests or installed by an interceptor.
 
 ## 5.12.0
 
