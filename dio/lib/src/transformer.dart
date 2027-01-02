@@ -21,16 +21,17 @@ typedef JsonEncodeCallback = FutureOr<String> Function(Object);
 /// Dio has already implemented a [BackgroundTransformer], and as the default
 /// [Transformer]. If you want to custom the transformation of
 /// request/response data, you can provide a [Transformer] by your self, and
-/// replace the [BackgroundTransformer] by setting the [Dio.Transformer].
+/// replace the [BackgroundTransformer] by setting the [Dio.transformer].
 abstract class Transformer {
   /// [transformRequest] allows changes to the request data before it is
-  /// sent to the server, but **after** the [RequestInterceptor].
+  /// sent to the server, but **after** the request interceptors
+  /// ([Interceptor.onRequest]).
   ///
   /// This is only applicable for request methods 'PUT', 'POST', and 'PATCH'
   Future<String> transformRequest(RequestOptions options);
 
   /// [transformResponse] allows changes to the response data  before
-  /// it is passed to [ResponseInterceptor].
+  /// it is passed to the response interceptors ([Interceptor.onResponse]).
   ///
   /// **Note**: As an agreement, you must return the [responseBody]
   /// when the Options.responseType is [ResponseType.stream].

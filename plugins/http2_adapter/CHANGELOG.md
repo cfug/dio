@@ -5,7 +5,8 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
-*None.*
+- Fix the `validateCertificate` doc, which linked to a `badCertificateCallback`
+  field instead of `onBadCertificate`.
 
 ## 2.9.1
 

@@ -49,7 +49,7 @@ class IOHttpClientAdapter implements HttpClientAdapter {
   /// Allows the user to decide if the response certificate is good.
   /// If this function is missing, then the certificate is allowed.
   /// This method is called only if both the [SecurityContext] and
-  /// [badCertificateCallback] accept the certificate chain. Those
+  /// [HttpClient.badCertificateCallback] accept the certificate chain. Those
   /// methods evaluate the root or intermediate certificate, while
   /// [validateCertificate] evaluates the leaf certificate.
   ValidateCertificate? validateCertificate;

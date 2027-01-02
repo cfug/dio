@@ -5,7 +5,8 @@ See the [Migration Guide][] for the complete breaking changes list.**
 
 ## Unreleased
 
-*None.*
+- Fix doc comments that linked to `HttpAdapter`, `RequestInterceptor`,
+  `ResponseInterceptor` and `Dio.Transformer`, which do not exist.
 
 ## 5.12.0
 
